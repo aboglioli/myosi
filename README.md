@@ -1668,8 +1668,14 @@ greeter there and starts niri itself once you log in (F3 picks another session f
 `/usr/share/wayland-sessions`). Every other VT keeps its kmscon console
 (`Ctrl+Alt+F2`…) for console-only work. greetd's config lives in
 `/usr/share/myosi/greetd/config.toml` because a sysext cannot ship `/etc`; a
-`greetd.service` drop-in points greetd at it, and `display-manager.service` is an
-alias that `graphical.target` already wants. kmscon is kept off tty1: from 10.1.2 it
+`greetd.service` drop-in points greetd at it. `display-manager.service` is linked to
+greetd too, but `graphical.target` wanting that alias is not enough: the boot
+transaction is resolved before the sysext merges, so a `graphical.target.d` drop-in
+lists `Wants=myosi-greetd-start.service` for `sysext-wants` to start, and a tmpfiles
+line creates `/var/lib/greetd`, which the RPM ships under `/var`. That helper starts
+greetd unless a console runs on tty1: greetd `Conflicts=` with the tty1 consoles, so
+enabling `desktop` on a running host from the tty1 console would otherwise kill that
+session. In that case greetd takes over tty1 at the next boot. kmscon is kept off tty1: from 10.1.2 it
 switches VTs on Alt/Logo+Left/Right even while a GUI started with
 `kmscon-launch-gui` runs on its VT, which turned niri's focus bindings into VT
 switches. Fedora's SELinux policy already treats `/usr/bin/greetd` as a display
