@@ -1,0 +1,18 @@
+# greetd for the desktop sysext. The package's /etc/greetd/config.toml is
+# stripped with the rest of /etc, so greetd.service.d/50-myosi-desktop.conf
+# points greetd here.
+#
+# tuigreet is a text greeter on tty1: type the user and password, Enter
+# starts niri. F3 picks another session from /usr/share/wayland-sessions.
+# Consoles stay on tty2 and up (Ctrl+Alt+F2…), served by kmscon.
+#
+# No --remember: tuigreet would cache the last user in /var/cache/tuigreet,
+# which the policy labels var_t, outside what the greeter's xdm_t domain may
+# write.
+
+[terminal]
+vt = 1
+
+[default_session]
+command = "tuigreet --time --asterisks --cmd niri-session"
+user = "greetd"

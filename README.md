@@ -1663,6 +1663,18 @@ sudo myosi extension-enable desktop        # niri, terminals, waybar, pipewire, 
 sudo myosi extension-enable devel          # gcc, binutils, make, cmake, common -devel
 ```
 
+With `desktop`, tty1 becomes the login screen: **greetd** runs the **tuigreet** text
+greeter there and starts niri itself once you log in (F3 picks another session from
+`/usr/share/wayland-sessions`). Every other VT keeps its kmscon console
+(`Ctrl+Alt+F2`…) for console-only work. greetd's config lives in
+`/usr/share/myosi/greetd/config.toml` because a sysext cannot ship `/etc`; a
+`greetd.service` drop-in points greetd at it, and `display-manager.service` is an
+alias that `graphical.target` already wants. kmscon is kept off tty1: from 10.1.2 it
+switches VTs on Alt/Logo+Left/Right even while a GUI started with
+`kmscon-launch-gui` runs on its VT, which turned niri's focus bindings into VT
+switches. Fedora's SELinux policy already treats `/usr/bin/greetd` as a display
+manager (`xdm_exec_t`), so no extra module is needed.
+
 `zfs` is not in releases while OpenZFS lacks support for the image kernel; do not enable it.
 
 NVIDIA hosts must pick exactly one branch:
@@ -3533,7 +3545,7 @@ sudo systemd-sysext list
 - The kernel has no trusted `image.der`. Enroll `/efi/keys/image.der` into firmware db, or MOK-enroll `/usr/share/myosi/keys/image.der` with `mokutil --import`. Reboot, then verify with `sudo keyctl list %:.platform` and `sudo keyctl list %:.machine`. Unsigned sysexts are possible by changing `mkosi.shared/sysext.conf` from `Verity=signed` to `Verity=yes`, but then you keep Merkle-tree integrity without the PKCS#7 authenticity check.
 
 ### `niri-session` starts but nothing is drawn (kmscon console)
-- kmscon holds DRM master on every GPU for as long as its tty is shown, so a compositor started straight from a kmscon login gets `Device or resource busy` on `/dev/dri/card*` and runs with no outputs. Start it through kmscon's own wrapper, which releases DRM master first and restores the console when the compositor exits: `kmscon-launch-gui niri-session`. If a failed start left `niri.service` running, `niri-session` refuses with "A niri session is already running": `systemctl --user stop niri.service` first. With a second monitor attached kmscon draws one terminal sized for the larger display, so the smaller one is cropped; unplugging it restores the full console.
+- With the desktop sysext you normally log in on tty1 through greetd, which starts niri itself; this applies when you start niri by hand from a kmscon console on tty2 or above. kmscon holds DRM master on every GPU for as long as its tty is shown, so a compositor started straight from a kmscon login gets `Device or resource busy` on `/dev/dri/card*` and runs with no outputs. Start it through kmscon's own wrapper, which releases DRM master first and restores the console when the compositor exits: `kmscon-launch-gui niri-session`. If a failed start left `niri.service` running, `niri-session` refuses with "A niri session is already running": `systemctl --user stop niri.service` first. With a second monitor attached kmscon draws one terminal sized for the larger display, so the smaller one is cropped; unplugging it restores the full console.
 
 ### Login as `root` rejects `changeme` (nspawn)
 - nspawn was launched with `--read-only` instead of `--volatile=overlay`. Without overlay, `/etc/shadow` is RO and systemd-sysusers can't write the hash. Re-launch with `--volatile=overlay`.
