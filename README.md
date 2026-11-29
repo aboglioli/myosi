@@ -766,13 +766,14 @@ the desktop profile ships its service there.
 A handful of small drop-ins exist because upstream defaults misfire
 on this layout. Generic summary so you know what to look for:
 
-- Flatpak app scopes stop within 5 s (desktop profile). A scope stop sends
+- Flatpak app scopes stop within 10 s (desktop profile). A scope stop sends
   SIGTERM to every process in it at once, and Chromium/Electron apps under zypak
   (Chrome, Bitwarden, Teams…) then deadlock: the main process waits on a helper
   that died with it, and the scope sat out the whole 45 s stop timeout at every
   logout and shutdown (zypak#50, unfixed upstream). An `app-flatpak-.scope.d`
-  drop-in sets `TimeoutStopSec=5s`, the workaround documented downstream; such an
-  app is killed after 5 s, apps that exit on SIGTERM are unaffected.
+  drop-in sets `TimeoutStopSec=10s`, the workaround documented downstream (5 s
+  there); such an app is killed after 10 s, apps that exit on SIGTERM are
+  unaffected.
 - `systemd-sysext.service` carries two drop-ins: `15-myosi-baseline-sync.conf`
   (ExecStartPre to materialize baselines) and `10-myosi-rerun-sysinit.conf`
   (ExecStartPost to re-run sysext-modules-refresh / sysusers / binfmt /
