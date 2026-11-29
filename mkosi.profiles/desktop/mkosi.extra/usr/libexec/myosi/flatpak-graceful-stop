@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Stop running Flatpak apps the way their own quit does, before systemd
+# stops their scopes. Run as ExecStop= of myosi-flatpak-graceful-stop.service,
+# which every app-flatpak-*.scope is ordered Before=, so this runs first at
+# logout and shutdown.
+#
+# A scope stop sends SIGTERM to every process in it at once. For Chromium
+# and Electron apps (Chrome, Bitwarden, Teams… — anything using zypak) that
+# includes bwrap and the zygote, and the app's main process then blocks
+# forever waiting on a helper that already died: the scope sits out the
+# full stop timeout before SIGKILL (zypak#50). SIGTERM to the app's main
+# process alone exits in a fraction of a second and stops its helpers in
+# order — measured with Flatpak Chrome: 45 s → 0.1 s.
+#
+# Only an app's own scope is signalled: Flatpak gives it the D-Bus proxy.
+# Scopes the portal spawned for an app's helpers have none and are left to
+# the app. Within it, the targets are the children of bwrap other than bwrap
+# itself and the proxy.
+set -uo pipefail
+
+cgroups=()
+for unit in $(systemctl --user list-units --plain --no-legend 'app-flatpak-*.scope' | awk '{print $1}'); do
+    cg=/sys/fs/cgroup$(systemctl --user show -p ControlGroup --value "$unit")
+    [ -r "$cg/cgroup.procs" ] || continue
+    cgroups+=("$cg")
+    mapfile -t pids < "$cg/cgroup.procs"
+    has_proxy=0
+    for pid in "${pids[@]}"; do
+        [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = xdg-dbus-proxy ] && has_proxy=1
+    done
+    [ "$has_proxy" -eq 1 ] || continue
+    for pid in "${pids[@]}"; do
+        comm=$(cat "/proc/$pid/comm" 2>/dev/null) || continue
+        ppid=$(awk '{print $4}' "/proc/$pid/stat" 2>/dev/null) || continue
+        [ "$(cat "/proc/$ppid/comm" 2>/dev/null)" = bwrap ] || continue
+        case "$comm" in bwrap | xdg-dbus-proxy) continue ;; esac
+        kill -TERM "$pid" 2>/dev/null
+    done
+done
+
+# Wait up to 10 s for the apps to finish; whatever is left, the scope stop
+# that follows handles as before.
+for _ in $(seq 100); do
+    left=0
+    for cg in "${cgroups[@]}"; do [ -s "$cg/cgroup.procs" ] && left=1; done
+    [ "$left" -eq 0 ] && exit 0
+    sleep 0.1
+done
+exit 0

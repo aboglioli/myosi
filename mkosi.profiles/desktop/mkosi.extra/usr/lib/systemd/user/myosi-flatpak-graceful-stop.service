@@ -1,0 +1,12 @@
+# Holds the graceful Flatpak stop for the session: does nothing at start,
+# and its ExecStop= quits the running Flatpak apps before their scopes are
+# stopped. See /usr/libexec/myosi/flatpak-graceful-stop.
+[Unit]
+Description=Quit Flatpak apps gracefully before their scopes stop
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/libexec/myosi/flatpak-graceful-stop
+TimeoutStopSec=15s
