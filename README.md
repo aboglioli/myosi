@@ -1689,7 +1689,10 @@ session. In that case greetd takes over tty1 at the next boot. kmscon is kept of
 switches VTs on Alt/Logo+Left/Right even while a GUI started with
 `kmscon-launch-gui` runs on its VT, which turned niri's focus bindings into VT
 switches. Fedora's SELinux policy already treats `/usr/bin/greetd` as a display
-manager (`xdm_exec_t`), so no extra module is needed.
+manager (`xdm_exec_t`), so no extra module is needed. The `greetd.service` drop-in
+also keeps boot output off tuigreet the way NixOS's greetd module does for text
+greeters: `Type=idle` plus a reset, hung-up and cleared tty1 (`TTYVTDisallocate=`),
+because the cmdline's `systemd.show_status=true` prints boot lines on the active VT.
 
 `zfs` is not in releases while OpenZFS lacks support for the image kernel; do not enable it.
 
