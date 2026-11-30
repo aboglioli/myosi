@@ -1688,9 +1688,12 @@ switches VTs on Alt/Logo+Left/Right even while a GUI started with
 `kmscon-launch-gui` runs on its VT, which turned niri's focus bindings into VT
 switches. Fedora's SELinux policy already treats `/usr/bin/greetd` as a display
 manager (`xdm_exec_t`), so no extra module is needed. The `greetd.service` drop-in
-also keeps boot output off tuigreet the way NixOS's greetd module does for text
-greeters: `Type=idle` plus a reset, hung-up and cleared tty1 (`TTYVTDisallocate=`),
-because the cmdline's `systemd.show_status=true` prints boot lines on the active VT.
+also keeps boot output off tuigreet: `Type=idle` plus a reset, hung-up and cleared
+tty1 (`TTYVTDisallocate=`), as `getty@.service` prepares its console, because the
+cmdline's `systemd.show_status=true` prints boot lines on the active VT. Unlike getty
+and NixOS's greetd module it sets no `StandardInput=tty`: that makes tty1 greetd's own
+controlling terminal, and greetd then fails with "unable to take controlling terminal:
+EPERM" and never shows the greeter.
 
 `zfs` is not in releases while OpenZFS lacks support for the image kernel; do not enable it.
 
