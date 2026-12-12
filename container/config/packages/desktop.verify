@@ -1,0 +1,5 @@
+# Checked after the install. A name must be installed; a name with a leading ! must be absent.
+# ffmpeg-libs exists only in RPM Fusion, so it proves the full ffmpeg was installed rather than ffmpeg-free.
+ffmpeg-libs
+!ffmpeg-free
+!libavcodec-free

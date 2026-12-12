@@ -83,8 +83,10 @@ layers). A file nobody touched keeps following the image; a file this host chang
 The default build installs five package lists from `config/packages/`: `base`, `containers` (podman, Incus,
 distrobox), `virt` (QEMU/KVM, libvirt, swtpm), `nvidia` and `desktop`.
 
-The desktop is niri on greetd with tuigreet, PipeWire audio, Bluetooth, foot as the terminal, and Flatpak (Flathub is added
-on first network connection) for applications, browsers included.
+The desktop is niri on greetd with tuigreet, PipeWire audio, Bluetooth, and Flatpak (Flathub is added on
+first network connection) for applications; foot is the terminal and browsers come as Flatpaks. `desktop.verify` checks
+that RPM Fusion's full ffmpeg really replaced Fedora's, since the browser's H.264 support depends on it.
+Any list may have a `<name>.verify` file with packages that must (or, with `!`, must not) be installed.
 With a display manager installed the default boot target is `graphical.target`.
 
 The NVIDIA driver uses the open kernel modules (Turing and newer GPUs). `config/kernel-modules/nvidia.sh`
