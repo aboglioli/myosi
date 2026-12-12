@@ -56,7 +56,7 @@ config/
 | `image` | `build-boot-chain.sh`, `build-uki.sh`, `build-disk-image.sh` | Signed boot files, `myos_<version>_x86-64.raw` |
 
 `./build.sh image` produces in `out/`: the disk image, the signed UKI (`.efi`), `boot.der` (the signing
-certificate for `mokutil --import`) and the sealed root files. `./build.sh rootfs` and `./build.sh initrd`
+certificate), the sealed root files and `root.verity-sig`. `./build.sh rootfs` and `./build.sh initrd`
 build one stage into a local image to inspect it.
 
 The build needs `--security-opt label=disable`, which `build.sh` sets: with SELinux active inside the build
@@ -65,8 +65,9 @@ container, package scriptlets cannot create users once the policy is installed i
 ## How it boots
 
 ```
-firmware -> shim (Fedora, signed) -> systemd-boot (our key) -> UKI (our key)
-  initrd: veritysetup, root hash taken from the kernel command line -> /sysroot (erofs, read-only)
+firmware -> systemd-boot (our key) -> UKI (our key, with CPU microcode and a signed TPM policy)
+  initrd: veritysetup, root hash from the kernel command line, its signature checked by the kernel
+          against the firmware key database -> /sysroot (erofs, read-only)
           systemd-repart        creates slot B and the data partition on first boot
           myos-unlock-data      unlocks the LUKS2 data partition as /dev/mapper/data
           sysroot-.etc.mount    mounts the btrfs subvolume /etc at /sysroot/.etc
@@ -104,8 +105,9 @@ shipped inside the root and the initrd, by `systemd-repart` on first boot.
 | File | Partition | Size |
 |---|---|---|
 | `00-esp.conf` | EFI system partition | 2G fixed |
-| `10-root-a-verity.conf`, `20-root-b-verity.conf` | dm-verity hash trees | 400M fixed each |
-| `11-root-a.conf`, `21-root-b.conf` | Root slots A and B | 5G to 20G, weight 200 |
+| `10-root-a-verity-sig.conf`, `20-root-b-verity-sig.conf` | Signed root hash | 16K fixed each |
+| `11-root-a-verity.conf`, `21-root-b-verity.conf` | dm-verity hash trees | 400M fixed each |
+| `12-root-a.conf`, `22-root-b.conf` | Root slots A and B | 5G to 20G, weight 200 |
 | `90-data.conf` | Encrypted `/var`, `/home`, `/srv`, `/etc` | at least 256M, no maximum, weight 1000 |
 
 Fixed partitions have `Weight=0`, so only the slots and data share the free space. Slots A and B have equal
@@ -138,14 +140,42 @@ without one are created on first boot.
 | Change kernel arguments | `config/boot/cmdline.txt`, or `EXTRA_CMDLINE` for one build |
 | Resize the slots or data | `config/partitions/*.conf`, checked with `./plan-partitions.sh` |
 | Use another Fedora release | `FEDORA_RELEASE` in the `Containerfile` |
-| Add hardware firmware | build with `PACKAGE_LISTS="base containers virt nvidia firmware"` |
-| Leave a feature out | drop its list from `PACKAGE_LISTS`, for example `PACKAGE_LISTS="base containers"` skips VMs and NVIDIA |
+| Leave a feature out | drop its list from `PACKAGE_LISTS`, for example `PACKAGE_LISTS="base firmware containers"` is a headless server without NVIDIA, VMs or desktop |
+| Add an operator recipe | drop a `*.just` file in `/etc/myos/just` on a host, or `config/rootfs/usr/share/myos/just` in the image |
+
+## The myos command
+
+`sudo myos` lists the recipes; `myos <recipe>` runs one. Every `*.just` file under `/usr/share/myos/just`
+and `/etc/myos/just` is imported, so a feature adds recipes by shipping a file.
+
+| Group | Recipes |
+|---|---|
+| update | `update`, `check-update`, `versions`, `status`, `rollback`, `vacuum` |
+| security | `secure-boot`, `verity`, `security-check`, `data-seal`, `enroll-keys` |
+| etc | `etc-list`, `etc-reset` |
+| hardware | `power`, `firmware-update`, `hardware` |
+| network | `network`, `wifi`, `firewall` |
+
+`myos update` is an A/B update through `systemd-sysupdate` (`usr/lib/sysupdate.d`): the new root, verity tree and
+signature go to the idle slot and the signed UKI is written last, with three boot tries. systemd-boot falls
+back to the previous UKI if the new system never boots. `scripts/stage-release.sh` turns the build output
+into the files and `SHA256SUMS` the transfers download; edit the `Path=` of the transfers to your release URL.
+
+## Security chain
+
+- Firmware starts systemd-boot directly, with no shim. The boot certificate is the PK, KEK and db key.
+  `loader/keys/auto` on the ESP enrols it when the firmware is in Setup Mode: automatically in a VM, after a
+  15 second warning on hardware.
+- The kernel only accepts a root whose verity root hash is signed by a key in that database
+  (`dm_verity.require_signatures=1`); the signature rides in the initrd inside the signed UKI.
+- `myos data-seal` binds the disk key to the TPM through the signed policy in the UKI (PCR 11), adds a
+  recovery key and removes the bootstrap key. Run `myos security-check` before trusting a host.
 
 ## Before real hardware
 
 - `keys/data.key` is the bootstrap LUKS key and sits in the initrd on the unencrypted ESP. Add a passphrase
   or TPM2 keyslot with `systemd-cryptenroll`, then remove slot 0 with `cryptsetup luksKillSlot`.
-- Enrol the signing certificate even with Secure Boot off, or the NVIDIA module is refused: `mokutil --import /efi/keys/boot.der`.
+- Put the firmware in Secure Boot Setup Mode (clear the platform key) so the boot certificate enrols itself. Modules are signed with the same key, so NVIDIA loads once it is enrolled.
 - SELinux is enforcing. Add `audit=1` to the command line to see denials.
 - Two myos disks attached at once can collide on the `esp` and `data` partition labels.
 - First boot takes the root password from the `passwd.hashed-password.root` credential, or prompts for it.
