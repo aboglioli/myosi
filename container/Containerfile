@@ -24,7 +24,7 @@ RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
         erofs-utils veritysetup cryptsetup util-linux \
         sbsigntools systemd-ukify python3-pefile systemd-udev \
         dosfstools mtools \
-        openssl cpio zstd kmod gawk findutils \
+        openssl cpio zstd kmod gawk findutils
 COPY config/repos/ /etc/yum.repos.d/
 
 
