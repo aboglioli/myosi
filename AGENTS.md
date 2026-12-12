@@ -221,6 +221,10 @@ Short lessons from recent work, so they are not rediscovered.
   custom stop script.
 - PAM services shipped by a sysext live in `/usr/lib/pam.d`; `/etc/pam.d` from a
   package is stripped and PAM falls back to `pam_deny`.
+- The desktop sysext replaces Fedora's `ffmpeg-free` with RPM Fusion's `ffmpeg`.
+  Because sysext layers shadow files by name order, any sysext that pulls a
+  `-free` libav copy hides the full one; `swap_buildroot_ffmpeg_free` fails the
+  build when that happens.
 
 **Build and release**
 
@@ -297,16 +301,59 @@ decides which file the whole system sees, and `st_dev` is the only way
 to tell them apart at runtime:
 
 ```bash
-stat -c '%D %n' /usr/lib64/libEGL.so.1 /usr/bin/prime-run
+stat -c '%D %n' /usr/lib64/libavcodec.so.62 /usr/bin/ffmpeg
 ```
 
-Every sysext is built over the same `base-tree`, so any build-time
-dependency chain that pulls a Fedora package into a *second* sysext creates a
-duplicate. That is usually harmless, because both resolve to the same Fedora
-build. It stops being harmless the moment one sysext deliberately replaces a
-Fedora package: whichever copy sorts later in the name order wins for the whole
-host. Do not replace a Fedora package in one sysext without checking what the
-others pull in.
+This bit us with codecs. Every sysext is built over the same
+`base-tree`, so any build-time dependency chain that pulls a Fedora
+package into a *second* sysext creates a duplicate — usually harmless,
+because both resolve to the same Fedora build. It stops being harmless
+the moment one sysext deliberately replaces a Fedora package: see the
+next section.
+
+### The codec stack: full ffmpeg, and why it needs guarding
+
+Fedora's `ffmpeg-free` / `libav*-free` are built with an explicit
+`--enable-decoder=` allowlist that omits `h264` and `hevc`. An
+image-side decision undoes that:
+
+- **desktop** swaps `ffmpeg-free` for RPM Fusion's `ffmpeg` in its
+  `mkosi.postinst` — `--allowerasing`, because both Provide `ffmpeg`
+  and `Packages=` has no per-package erase.
+
+This matters far beyond the `ffmpeg` CLI: anything linking the system
+`libavcodec.so.62` / `libavformat.so.62` / `libavutil.so.60` gets exactly the
+codecs the merged `/usr` resolves to.
+
+The trap: `nvidia-settings` pulls in GTK, and with it `libheif`,
+`libchromaprint` and localsearch's `libextract-libav.so` — all real
+`NEEDED` consumers of `libavcodec` / `libavformat` / `libavutil` /
+`libswresample`. The **nvidia** sysext therefore acquires its own
+`-free` copies, and by the layer rule above those shadowed the desktop
+sysext's RPM Fusion ones. The visible state was a mixed stack:
+`/usr/bin/ffmpeg`, `libavfilter`, `libswscale` from `desktop`;
+`libavcodec` from `nvidia`; no H.264 or HEVC decoder anywhere.
+
+Two guards now make that loud instead of silent:
+
+- `swap_buildroot_ffmpeg_free` (in `mkosi.shared/sysext-build.sh`, run
+  from `sysext_finalize`) replaces Fedora's `-free` ffmpeg with RPM
+  Fusion's `ffmpeg-libs` in **any** sysext that ends up with it, and
+  fails the build if one survives. It swaps rather than removes: a
+  sysext enabled without `desktop` still needs a working `libavcodec`
+  for whatever pulled it in.
+- The desktop `mkosi.postinst` asserts `ffmpeg-libs` is installed after
+  its swap. That package exists only in RPM Fusion, so its presence
+  proves the swap did not quietly resolve back to Fedora — which it
+  would, without noise, whenever a mirror hiccup trips
+  `skip_if_unavailable=True` in `mkosi.sandbox/etc/yum.repos.d/`.
+
+To check a running host:
+
+```bash
+ffmpeg -hide_banner -h decoder=hevc   # must NOT say "no decoders ... available"
+ffmpeg -hide_banner -decoders | grep -w h264
+```
 
 ### Kernel-module sysexts + the depmod overlay
 
@@ -809,8 +856,14 @@ Locally built RPMs go under `$SYSEXT_BUILD_DIR_REL`, never `/tmp`, `/run` or
 a path there is empty to dnf. Building the nvidia kmod in
 `/tmp/nvidia-build` failed with `Failed to access RPM`.
 
-One thing this is **not** allowed to break, measured rather than assumed:
+Two things this is **not** allowed to break, both measured rather than
+assumed:
 
+- **Codecs.** RPM Fusion's ffmpeg hard-`Requires` every codec library
+  `libavcodec` links; its Recommends are optional runtime extras (tesseract
+  for the `ocr` filter, libsmbclient for `smb://`). Installed both ways and
+  diffed: 565 decoders, 235 encoders, 566 filters, 189 muxers, 366
+  demuxers and 9 hwaccels **identical**, h264/hevc/aac/vp9/av1 all present.
 - **Suspend on a dGPU laptop.** `xorg-x11-drv-nvidia-power` arrives only as
   a Recommends, and it ships `nvidia-suspend/resume/hibernate.service` plus
   the `nvidia-suspend-nofreeze.conf` drop-ins. `50-nvidia.conf` sets
@@ -949,7 +1002,7 @@ Intentional. `myosi` is an atomic, signed OS — installing arbitrary user-space
 **Why is the build toolchain a sysext and not base packages?**
 Because "add a C compiler" turns out not to be the actual requirement, and satisfying it in the base does not bound. What the base is missing is the whole *devel* half of the distribution: `/usr/include` carries three entries and no libc headers, `/usr/lib64/pkgconfig` is empty, no library ships its unversioned `*.so` symlink, and `binutils`, `make` and `cmake` are absent. A real native build — a Rust crate with a `-sys` dependency, say — trips over all of those, and typically over `ar` and a missing `libz.so` well before it needs a compiler at all. Adding `gcc` pulls `binutils` + `glibc-devel` and fixes two of them; it does nothing for `cmake`, `make`, or the `-devel` package of whichever library the next crate links. That tail has no end, and everything in it would be verity-baked into every host in the fleet, including the ones that will never compile anything.
 
-A sysext is the shape that already exists for exactly this: opt-in per host (`myosi extension-enable devel`), signed and versioned in lockstep with the image, and free for hosts that skip it.
+A sysext is the shape that already exists for exactly this: opt-in per host (`myosi extension-enable devel`), signed and versioned in lockstep with the image, and free for hosts that skip it. Note that `devel` sorts above `desktop` in the sysext layer order, so a `-devel` package that dragged in Fedora's codec-crippled ffmpeg would shadow the desktop sysext's RPM Fusion build — `swap_buildroot_ffmpeg_free` in `sysext_finalize` already catches that and fails the build. See [the codec stack](#the-codec-stack-full-ffmpeg-and-why-it-needs-guarding).
 
 The narrower case — nvim-treesitter shelling out to a literal `cc` to build parsers — does not need this sysext and never did. `zig cc` covers it, because zig bundles its own libc headers and linker in one userspace tarball; that is what `myenv`'s `bin/cc` wraps. Distrobox remains the answer for anything wanting a full `dnf` at hand.
 
