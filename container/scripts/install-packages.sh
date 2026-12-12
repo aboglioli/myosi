@@ -2,11 +2,12 @@
 # Installs the packages named in the given list files into a root directory with dnf5.
 #
 # Usage: install-packages.sh <root> <package-list>...
-# Environment: FEDORA_RELEASE
+# Environment: FEDORA_RELEASE, LOCAL_RPMS (optional directory of extra .rpm files to install too)
 
 set -euo pipefail
 
 readonly FEDORA_RELEASE=${FEDORA_RELEASE:?set FEDORA_RELEASE}
+readonly LOCAL_RPMS=${LOCAL_RPMS:-}
 readonly UNUSED_KERNEL_INSTALL_HOOKS=(20-grub.install 50-dracut.install 51-dracut-rescue.install)
 
 package_names() {
@@ -35,11 +36,16 @@ remove_package_manager_state() {
     rm -rf "$root"/var/cache/* "$root"/var/lib/dnf "$root"/var/log/*
 }
 
+local_rpm_files() {
+    [ -n "$LOCAL_RPMS" ] && find "$LOCAL_RPMS" -name '*.rpm' | sort
+    return 0
+}
+
 main() {
     local root=$1
     shift
     local packages
-    mapfile -t packages < <(package_names "$@")
+    mapfile -t packages < <(package_names "$@"; local_rpm_files)
 
     echo "Installing ${#packages[@]} packages into $root"
     mask_unused_kernel_install_hooks "$root"

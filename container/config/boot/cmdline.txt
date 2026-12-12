@@ -13,6 +13,7 @@ randomize_kstack_offset=on
 vsyscall=none
 debugfs=off
 mitigations=auto
+module_blacklist=nouveau,nova_core
 selinux=1
 enforcing=1
 audit=0

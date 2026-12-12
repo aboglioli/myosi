@@ -3,7 +3,8 @@
 # Builds the myos image: a read-only, dm-verity protected Fedora-based OS.
 # The steps live in scripts/, the configuration in config/; this file only wires them together.
 #
-#   toolbox      the tools every stage below builds with
+#   toolbox      the tools every stage below builds with, and the package repositories
+#   kernel-modules  out-of-tree kernel modules (NVIDIA, ...), built for the kernel the root installs
 #   rootfs       installed packages, configuration overlay and the factory /etc
 #   initrd       the systemd initrd, packed as a cpio archive
 #   sealed-root  the root as a read-only erofs image with its dm-verity hash tree
@@ -14,6 +15,7 @@
 # where `RUN --mount=type=secret` puts them for that one step.
 
 ARG FEDORA_RELEASE=45
+ARG PACKAGE_LISTS="base containers virt nvidia"
 
 
 FROM registry.fedoraproject.org/fedora:${FEDORA_RELEASE} AS toolbox
@@ -23,17 +25,31 @@ RUN dnf5 --assumeyes --setopt=install_weak_deps=False install \
         dosfstools mtools \
         openssl cpio zstd kmod gawk findutils \
     && dnf5 clean all
+COPY config/repos/ /etc/yum.repos.d/
+
+
+FROM toolbox AS kernel-modules
+ARG PACKAGE_LISTS
+ENV PACKAGE_LISTS=${PACKAGE_LISTS}
+COPY scripts/build-kernel-modules.sh /scripts/
+COPY config/kernel-modules /config/kernel-modules
+RUN /scripts/build-kernel-modules.sh /config/kernel-modules /out
 
 
 FROM toolbox AS rootfs
 ARG FEDORA_RELEASE
 ARG VERSION=dev
-ARG PACKAGE_LISTS="base containers"
-ENV FEDORA_RELEASE=${FEDORA_RELEASE} VERSION=${VERSION}
+ARG PACKAGE_LISTS
+ENV FEDORA_RELEASE=${FEDORA_RELEASE} VERSION=${VERSION} LOCAL_RPMS=/kernel-modules/rpms
 
 COPY scripts/install-packages.sh /scripts/
 COPY config/packages /config/packages
+COPY --from=kernel-modules /out/ /kernel-modules/
 RUN /scripts/install-packages.sh /rootfs $(printf '/config/packages/%s.txt ' ${PACKAGE_LISTS})
+
+COPY scripts/sign-kernel-modules.sh /scripts/
+RUN --mount=type=secret,id=boot.key --mount=type=secret,id=boot.crt \
+    /scripts/sign-kernel-modules.sh /rootfs /kernel-modules
 
 COPY config/rootfs/ /rootfs/
 COPY config/partitions/*.conf /rootfs/usr/lib/repart.d/

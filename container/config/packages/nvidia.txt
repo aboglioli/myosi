@@ -1,0 +1,12 @@
+# NVIDIA driver, open kernel modules (Turing and newer). The kernel module is built from the
+# akmod-nvidia source by config/kernel-modules/nvidia.sh and installed as a local package,
+# so it is not listed here; xorg-x11-drv-nvidia pulls it in as nvidia-kmod.
+xorg-x11-drv-nvidia
+xorg-x11-drv-nvidia-libs
+xorg-x11-drv-nvidia-cuda
+xorg-x11-drv-nvidia-power
+nvidia-modprobe
+nvidia-gpu-firmware
+libva-nvidia-driver
+egl-wayland
+nvidia-container-toolkit
