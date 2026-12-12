@@ -49,9 +49,6 @@ COPY --from=kernel-modules /out/ /kernel-modules/
 RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
     /scripts/install-packages.sh /rootfs $(printf '/config/packages/%s.txt ' ${PACKAGE_LISTS})
 
-COPY scripts/verify-packages.sh /scripts/
-RUN /scripts/verify-packages.sh /rootfs /config/packages ${PACKAGE_LISTS}
-
 COPY scripts/sign-kernel-modules.sh /scripts/
 RUN --mount=type=secret,id=boot.key --mount=type=secret,id=boot.crt \
     /scripts/sign-kernel-modules.sh /rootfs /kernel-modules

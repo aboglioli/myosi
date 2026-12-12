@@ -16,7 +16,6 @@ power-profiles-daemon
 
 # terminal, bar, launcher, notifications, lock screen, screenshots, clipboard, brightness
 foot
-ghostty
 waybar
 fuzzel
 dunst
@@ -53,13 +52,5 @@ blueman
 # network applet
 network-manager-applet
 
-# codecs: RPM Fusion's full ffmpeg replaces Fedora's ffmpeg-free, which lacks H.264 and HEVC.
-# Cisco's openh264 replaces the fake noopenh264. See desktop.verify.
-ffmpeg
-openh264
-
 # applications
 flatpak
-qutebrowser
-qt6-qtwebengine-devtools
-qt6-qtwayland
