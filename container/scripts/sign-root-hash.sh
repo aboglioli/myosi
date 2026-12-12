@@ -10,6 +10,7 @@ set -euo pipefail
 
 readonly BOOT_KEY=${BOOT_KEY:-/run/secrets/boot.key}
 readonly BOOT_CERT=${BOOT_CERT:-/run/secrets/boot.crt}
+readonly PARTITION_BYTES=16384
 
 certificate_fingerprint() {
     openssl x509 -in "$BOOT_CERT" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f'
@@ -23,6 +24,7 @@ main() {
         | base64 --wrap=0)
     printf '{"rootHash":"%s","certificateFingerprint":"%s","signature":"%s"}' \
         "$root_hash" "$(certificate_fingerprint)" "$signature" > "$output"
+    truncate --size="$PARTITION_BYTES" "$output"
 }
 
 main "$@"
