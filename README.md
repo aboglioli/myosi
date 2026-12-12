@@ -3321,7 +3321,8 @@ Ships in the base image and costs nothing on hosts that are not laptops:
 `ConditionPathExistsGlob=/sys/class/power_supply/BAT*`, so the preset enables it
 everywhere and systemd skips it — as skipped, not failed — on every desktop,
 server and VM in the fleet. A laptop with no GUI is tuned exactly like one with
-a compositor; nothing here touches the display.
+a compositor; nothing here touches the display (the desktop sysext does that
+separately, see [Display refresh rate on battery](#display-refresh-rate-on-battery)).
 
 It runs at boot, on each AC transition (via
 `/usr/lib/udev/rules.d/60-myosi-power.rules`, matching `change` events on the
@@ -3410,6 +3411,37 @@ Two things that look like levers on that hardware and are not: RAPL package
 limits (`constraint_0_power_limit_uw` reads back as written and enforces
 nothing) and the `asus-armoury` PPT attributes. Both are vendor-firmware
 dependent, which is the reason neither appears in the script.
+
+### Display refresh rate on battery
+
+The desktop sysext ships `myosi-display-refresh-rate.service`, a user unit that
+niri's session wants (`niri.service.d/50-myosi-desktop.conf`). It lowers the
+laptop's built-in panel to its lowest usable refresh rate on battery and
+restores the previous mode on AC. niri itself only has a static `mode`, so
+nothing else does this.
+
+- **Which screen:** outputs named `eDP-*`, `LVDS-*` or `DSI-*`, the connector
+  names the kernel gives built-in panels on every GPU driver. External monitors
+  are never touched. Hosts with no `BAT*` skip the unit, so desktops and
+  servers are unaffected.
+- **Which rate:** the lowest refresh rate at the panel's current resolution that
+  is at least `BATTERY_MIN_REFRESH_HZ` (48). A single-rate panel is left
+  alone.
+- **What AC restores:** the mode that was active before the first lowering,
+  kept in `$XDG_RUNTIME_DIR/myosi-display-refresh-rate/`. The niri config
+  therefore stays authoritative, and logging in on AC changes nothing.
+- **When it runs:** at session start and on every `power_supply` udev event
+  whose AC state differs, plus a recheck every 60 s. The recheck covers an
+  unplug while suspended, which the ACPI AC driver does not always report, and
+  a niri config reload, which forgets temporary modes.
+
+Overrides go in `/etc/myosi/power.conf`, the file `power-tune` already reads:
+`BATTERY_MIN_REFRESH_HZ` and `INTERNAL_OUTPUT_PATTERN`.
+
+Check it on a laptop: `niri msg outputs` shows the current mode, and
+`systemctl --user status myosi-display-refresh-rate`
+shows the unit. Measured on the reference host above, 240 Hz -> 60 Hz is
+-1.5 W idle.
 
 ### Other base configs
 
