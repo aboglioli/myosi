@@ -33,3 +33,4 @@ enable greetd.service
 enable bluetooth.service
 enable power-profiles-daemon.service
 enable flatpak-setup.service
+enable myos-power-tune.service

@@ -15,7 +15,7 @@
 # where `RUN --mount=type=secret` puts them for that one step.
 
 ARG FEDORA_RELEASE=45
-ARG PACKAGE_LISTS="base firmware devel containers virt nvidia desktop"
+ARG PACKAGE_LISTS="base firmware laptop devel containers virt nvidia desktop"
 
 
 FROM registry.fedoraproject.org/fedora:${FEDORA_RELEASE} AS toolbox

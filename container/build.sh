@@ -11,7 +11,7 @@
 # Environment (all optional):
 #   MYOS_VERSION        image version, default: today's date plus .01
 #   SOURCE_DATE_EPOCH   timestamp baked into the artifacts, default: time of the last commit
-#   PACKAGE_LISTS       package lists from config/packages to install, default: "base firmware devel containers virt nvidia desktop"
+#   PACKAGE_LISTS       package lists from config/packages to install, default: "base firmware laptop devel containers virt nvidia desktop"
 #   BUILD_MODE          release (default): best compression; dev: fast to build, larger artifacts
 #   EXTRA_CMDLINE       kernel arguments appended to the UKI command line, e.g. "console=ttyS0"
 
@@ -23,7 +23,7 @@ readonly KEYS_DIR=keys
 readonly OUTPUT_DIR=out
 readonly VERSION=${MYOS_VERSION:-$(date -u +%Y.%m.%d).01}
 readonly SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date -u +%s)}
-readonly PACKAGE_LISTS=${PACKAGE_LISTS:-base firmware devel containers virt nvidia desktop}
+readonly PACKAGE_LISTS=${PACKAGE_LISTS:-base firmware laptop devel containers virt nvidia desktop}
 readonly EXTRA_CMDLINE=${EXTRA_CMDLINE:-}
 readonly BUILD_MODE=${BUILD_MODE:-release}
 
