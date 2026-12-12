@@ -34,7 +34,7 @@ main() {
     workdir=$(mktemp -d)
     mkdir -p "$workdir/root/blocks"
     cp -R "$esp" "$workdir/root/esp"
-    cp "$sealed_root/root.erofs" "$sealed_root/root.verity" "$workdir/root/blocks/"
+    cp "$sealed_root/root.erofs" "$sealed_root/root.verity" "$sealed_root/root.verity-sig" "$workdir/root/blocks/"
     render_definitions "$partitions" "$root_uuid" "$verity_uuid" "$workdir/definitions"
 
     mkdir -p "$(dirname "$output")"

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Signs a dm-verity root hash in the format of a Discoverable Partitions "verity signature" partition:
+# a JSON document with the hash, the fingerprint of the signing certificate and a PKCS#7 signature.
+# The kernel verifies the signature against the keys the firmware trusts before it activates the root.
+#
+# Usage: sign-root-hash.sh <root-hash-file> <output-json>
+# Environment: BOOT_KEY, BOOT_CERT (default: /run/secrets/boot.key, /run/secrets/boot.crt)
+
+set -euo pipefail
+
+readonly BOOT_KEY=${BOOT_KEY:-/run/secrets/boot.key}
+readonly BOOT_CERT=${BOOT_CERT:-/run/secrets/boot.crt}
+
+certificate_fingerprint() {
+    openssl x509 -in "$BOOT_CERT" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f'
+}
+
+main() {
+    local root_hash_file=$1 output=$2 root_hash signature
+    root_hash=$(tr -d '\n' < "$root_hash_file")
+    signature=$(printf '%s' "$root_hash" \
+        | openssl smime -sign -nocerts -noattr -binary -inkey "$BOOT_KEY" -signer "$BOOT_CERT" -outform der \
+        | base64 --wrap=0)
+    printf '{"rootHash":"%s","certificateFingerprint":"%s","signature":"%s"}' \
+        "$root_hash" "$(certificate_fingerprint)" "$signature" > "$output"
+}
+
+main "$@"

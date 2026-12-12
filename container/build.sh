@@ -2,7 +2,7 @@
 # Builds myos with podman. Artifacts are written to out/.
 #
 # Usage: build.sh <command>
-#   keys     create the boot signing key and the bootstrap data key if they are missing
+#   keys     create the boot signing key, the TPM policy key and the bootstrap data key if missing
 #   rootfs        build the root into the local image myos-rootfs (the root is at /rootfs)
 #   kernel-modules, initrd, sealed-root
 #                 likewise: build up to that stage into the local image myos-<stage>
@@ -11,7 +11,7 @@
 # Environment (all optional):
 #   MYOS_VERSION        image version, default: today's date plus .01
 #   SOURCE_DATE_EPOCH   timestamp baked into the artifacts, default: time of the last commit
-#   PACKAGE_LISTS       package lists from config/packages to install, default: "base containers virt nvidia desktop"
+#   PACKAGE_LISTS       package lists from config/packages to install, default: "base firmware devel containers virt nvidia desktop"
 #   BUILD_MODE          release (default): best compression; dev: fast to build, larger artifacts
 #   EXTRA_CMDLINE       kernel arguments appended to the UKI command line, e.g. "console=ttyS0"
 
@@ -23,7 +23,7 @@ readonly KEYS_DIR=keys
 readonly OUTPUT_DIR=out
 readonly VERSION=${MYOS_VERSION:-$(date -u +%Y.%m.%d).01}
 readonly SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date -u +%s)}
-readonly PACKAGE_LISTS=${PACKAGE_LISTS:-base containers virt nvidia desktop}
+readonly PACKAGE_LISTS=${PACKAGE_LISTS:-base firmware devel containers virt nvidia desktop}
 readonly EXTRA_CMDLINE=${EXTRA_CMDLINE:-}
 readonly BUILD_MODE=${BUILD_MODE:-release}
 
@@ -44,10 +44,16 @@ create_data_key() {
     head -c 32 /dev/urandom > "$KEYS_DIR/data.key"
 }
 
+create_pcr_key() {
+    [ -f "$KEYS_DIR/pcr.key" ] && return
+    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$KEYS_DIR/pcr.key"
+}
+
 create_keys() {
     mkdir -p "$KEYS_DIR"
     chmod 700 "$KEYS_DIR"
     create_boot_key
+    create_pcr_key
     create_data_key
     chmod 600 "$KEYS_DIR"/*.key
 }
@@ -65,6 +71,7 @@ podman_build() {
         --secret "id=data.key,src=$KEYS_DIR/data.key" \
         --secret "id=boot.key,src=$KEYS_DIR/boot.key" \
         --secret "id=boot.crt,src=$KEYS_DIR/boot.crt" \
+        --secret "id=pcr.key,src=$KEYS_DIR/pcr.key" \
         --target "$target" "$@" .
 }
 

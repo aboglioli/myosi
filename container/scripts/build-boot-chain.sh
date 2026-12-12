@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Builds the EFI system partition tree: Fedora's signed shim, then systemd-boot signed with our key.
-# shim only loads a second stage named grubx64.efi from its own folder, hence that name.
+# Builds the EFI system partition tree. Firmware starts our signed systemd-boot directly, with no shim:
+# the signing certificate becomes the platform, key-exchange and database key of the host, so nothing
+# signed by anyone else can boot. systemd-boot enrols the keys from the ESP when the firmware is in
+# Secure Boot setup mode (automatically in a virtual machine, after a confirmation on hardware).
 #
 # Usage: build-boot-chain.sh <root> <esp-dir> <loader.conf>
 # Environment: BOOT_KEY, BOOT_CERT (default: /run/secrets/boot.key, /run/secrets/boot.crt)
@@ -9,23 +11,27 @@ set -euo pipefail
 
 readonly BOOT_KEY=${BOOT_KEY:-/run/secrets/boot.key}
 readonly BOOT_CERT=${BOOT_CERT:-/run/secrets/boot.crt}
+readonly ENROLLED_DATABASES=(PK KEK db)
 
-install_shim() {
-    local root=$1 esp=$2 shim_dir
-    shim_dir=$(echo "$root"/usr/lib/efi/shim/*/EFI/fedora)
-    install -D -m 0644 "$shim_dir/shimx64.efi" "$esp/EFI/BOOT/BOOTX64.EFI"
-    install -D -m 0644 "$shim_dir/mmx64.efi" "$esp/EFI/BOOT/mmx64.efi"
-}
-
-install_signed_systemd_boot() {
+install_boot_loader() {
     local root=$1 esp=$2
-    mkdir -p "$esp/EFI/BOOT" "$esp/EFI/systemd"
-    sbsign --key "$BOOT_KEY" --cert "$BOOT_CERT" \
-        --output "$esp/EFI/BOOT/grubx64.efi" "$root/usr/lib/systemd/boot/efi/systemd-bootx64.efi"
-    cp "$esp/EFI/BOOT/grubx64.efi" "$esp/EFI/systemd/systemd-bootx64.efi"
+    install -D -m 0644 "$root/usr/lib/myos/boot/systemd-bootx64.efi" "$esp/EFI/BOOT/BOOTX64.EFI"
+    install -D -m 0644 "$root/usr/lib/myos/boot/systemd-bootx64.efi" "$esp/EFI/systemd/systemd-bootx64.efi"
 }
 
-publish_certificate_for_enrollment() {
+write_enrollment_keys() {
+    local esp=$1 database guid keys_dir=$1/loader/keys/auto
+    guid=$(uuidgen --sha1 --namespace @dns --name "myos-secure-boot")
+    mkdir -p "$keys_dir"
+    for database in "${ENROLLED_DATABASES[@]}"; do
+        cert-to-efi-sig-list -g "$guid" "$BOOT_CERT" "$keys_dir/$database.esl"
+        sign-efi-sig-list -g "$guid" -k "$BOOT_KEY" -c "$BOOT_CERT" \
+            "$database" "$keys_dir/$database.esl" "$keys_dir/$database.auth" > /dev/null
+        rm "$keys_dir/$database.esl"
+    done
+}
+
+publish_certificate() {
     local esp=$1
     mkdir -p "$esp/keys"
     openssl x509 -in "$BOOT_CERT" -outform DER -out "$esp/keys/boot.der"
@@ -33,10 +39,10 @@ publish_certificate_for_enrollment() {
 
 main() {
     local root=$1 esp=$2 loader_conf=$3
-    install_shim "$root" "$esp"
-    install_signed_systemd_boot "$root" "$esp"
+    install_boot_loader "$root" "$esp"
     install -D -m 0644 "$loader_conf" "$esp/loader/loader.conf"
-    publish_certificate_for_enrollment "$esp"
+    write_enrollment_keys "$esp"
+    publish_certificate "$esp"
 }
 
 main "$@"
