@@ -1,82 +1,117 @@
-# myos: a Fedora-based immutable OS built from a Containerfile
+# myos
 
-A fresh, self-contained build of a read-only OS. Nothing here reads the rest of the repository, and nothing
-uses mkosi, bootc or ostree. A `Containerfile` installs a root with `dnf5 --installroot`, applies the
-configuration in this folder, and seals it with plain tools.
+A read-only, dm-verity protected Fedora-based OS, built entirely from a `Containerfile`. Nothing here uses
+mkosi, bootc or ostree, and nothing reads files from outside this folder.
 
-## What it produces
+A build installs a fresh root with `dnf5`, lays this folder's configuration over it, seals it, and
+writes a signed, bootable disk image.
 
-| Artifact | What it is |
-|---|---|
-| `myos_<version>_x86-64.raw` | Disk image: ESP, root-A (erofs) and its dm-verity hash partition |
-| `myos_<version>_x86-64.efi` | Signed UKI: kernel, initrd and a command line that pins the verity root hash |
-| `root.erofs`, `root.verity`, `root.hash` | The sealed root, its hash tree and the root hash |
-| `initrd.cpio.zst` | systemd initrd, also embedded in the UKI |
-| `boot.der` | Signing certificate in DER form for `mokutil --import` |
-
-## Build and boot
+## Quick start
 
 ```bash
-./build.sh image                        # keys on first run, artifacts in out/
-EXTRA_CMDLINE="console=ttyS0" ./build.sh image   # serial console for the VM
-./vm.sh fresh                           # boot a copy of the image in qemu (root password: myos)
+EXTRA_CMDLINE="console=ttyS0" ./build.sh image   # build everything into out/
+./vm.sh fresh                                    # boot it in qemu; log in as root, password "myos"
+./plan-partitions.sh 128G                        # preview how first boot partitions a 128G disk
 ```
-
-`./build.sh rootfs` and `./build.sh initrd` build one stage into a local image (`myos-rootfs`, `myos-initrd`).
-Build arguments, set as environment variables: `CONTAINERS=no` drops podman, `FIRMWARE=yes` adds
-`linux-firmware` and microcode, `MYOS_VERSION` and `SOURCE_DATE_EPOCH` pin the version and timestamps.
-
-Rootless podman works. The build needs `--security-opt label=disable` (set by `build.sh`): with SELinux
-active inside the build container, `systemd-sysusers` in package scriptlets fails once the policy is
-installed in the new root.
 
 ## Layout
 
 ```
-Containerfile      toolbox, rootfs, initrd, sealed-root, image, artifacts
-build.sh           keys and podman invocations
-vm.sh              qemu with OVMF, a TPM-less disk and a root password credential
-packages/          one list per concern (base, containers, firmware, initrd)
-rootfs/            files copied over the installed root (units, presets, sysctl, os-release, /etc defaults)
-initrd/            files copied into the initrd (the /etc overlay and data unlock units, module list)
-repart/runtime/    partition definitions shipped in the root and the initrd; first boot adds slot B and data
-boot/              kernel command line and sd-boot configuration
+Containerfile           the build, one stage per step; it only wires scripts and config together
+build.sh                host: creates the keys, runs podman           (./build.sh image)
+vm.sh                   host: boots the newest image in qemu          (./vm.sh fresh)
+plan-partitions.sh      host: previews the partition layout for a disk size
+scripts/                the build steps; each does one thing and documents its inputs at the top
+config/
+  packages/             package lists, one file per concern
+  rootfs/               files laid over the installed root
+  initrd/               files laid over the installed initrd
+  initrd-modules.txt    kernel modules the initrd carries
+  partitions/           partition definitions: sizes, weights, encryption
+  boot/                 kernel command line, boot loader settings
 ```
 
-## How the root is built
+## Build pipeline
 
-1. **Packages.** `dnf5 --installroot=/rootfs --use-host-config` with weak dependencies and docs off.
-2. **Configuration.** `rootfs/` is copied over the tree; `systemctl --root` applies the preset.
-3. **Factory `/etc`.** The installed `/etc` moves to `/usr/share/factory/etc` (symlinks that escape `/etc`
-   are made absolute) and `/etc` is left empty as the overlay mount point.
-4. **Seal.** `mkfs.erofs` labels files from the SELinux policy, `veritysetup format` builds the hash tree,
-   the root hash goes into the UKI command line.
-5. **Boot chain.** Fedora's signed shim loads systemd-boot (signed with `keys/boot.key`), which boots the
-   UKI (signed with the same key). `systemd-repart` packs ESP, verity and root into the disk image,
-   using the root hash as the partition UUIDs the way the Discoverable Partitions Specification expects.
+| Stage | Script | Result |
+|---|---|---|
+| `rootfs` | `install-packages.sh`, `configure-rootfs.sh`, `snapshot-factory-etc.sh` | Installed root, configured, `/etc` moved to `/usr/share/factory/etc` |
+| `initrd` | `install-packages.sh`, `assemble-initrd.sh`, `copy-initrd-modules.sh`, `pack-initrd.sh` | `initrd.cpio.zst` |
+| `sealed-root` | `seal-root.sh` | `root.erofs`, `root.verity`, `root.hash` |
+| `image` | `build-boot-chain.sh`, `build-uki.sh`, `build-disk-image.sh` | Signed boot files, `myos_<version>_x86-64.raw` |
+
+`./build.sh image` produces in `out/`: the disk image, the signed UKI (`.efi`), `boot.der` (the signing
+certificate for `mokutil --import`) and the sealed root files. `./build.sh rootfs` and `./build.sh initrd`
+build one stage into a local image to inspect it.
+
+The build needs `--security-opt label=disable`, which `build.sh` sets: with SELinux active inside the build
+container, package scriptlets cannot create users once the policy is installed in the new root.
 
 ## How it boots
 
 ```
-firmware -> shim -> systemd-boot -> UKI
-  initrd: veritysetup (root hash from the cmdline) -> sysroot (erofs, read-only)
-          systemd-repart -> adds root-B and the data partition on first boot
-          myos-unlock-data -> LUKS2 key-file unlock as /dev/mapper/data
-          sysroot-.etc.mount -> btrfs subvolume /etc at /sysroot/.etc
-          myos-etc-prepare -> layer directories, SELinux labels on /etc layers and state subvolume roots
-          sysroot-etc.mount -> overlay: lower /usr/share/factory/etc, upper /.etc/etc
-  root:   var.mount, home.mount, srv.mount, efi.mount, then multi-user.target
+firmware -> shim (Fedora, signed) -> systemd-boot (our key) -> UKI (our key)
+  initrd: veritysetup, root hash taken from the kernel command line -> /sysroot (erofs, read-only)
+          systemd-repart        creates slot B and the data partition on first boot
+          myos-unlock-data      unlocks the LUKS2 data partition as /dev/mapper/data
+          sysroot-.etc.mount    mounts the btrfs subvolume /etc at /sysroot/.etc
+          myos-etc-prepare      creates the overlay layers and labels them and the state subvolumes
+          sysroot-etc.mount     overlay: lower /usr/share/factory/etc, upper /.etc/etc
+  root:   var.mount, home.mount, srv.mount, efi.mount, multi-user.target
 ```
 
-State lives in four btrfs subvolumes of the LUKS data partition: `/var`, `/etc` (the overlay layers),
-`/home`, `/srv`. A path nobody touched keeps following the image; a path this host changed lives in the
-upper layer. `myos-relabel-state.service` runs `restorecon` once on first boot.
+State lives in four btrfs subvolumes of the data partition: `/var`, `/home`, `/srv` and `/etc` (the overlay
+layers). A file nobody touched keeps following the image; a file this host changed lives in the upper layer.
+
+## Partitions
+
+All partitions are defined in `config/partitions/*.conf`. The same files are used to build the disk image and,
+shipped inside the root and the initrd, by `systemd-repart` on first boot.
+
+| File | Partition | Size |
+|---|---|---|
+| `00-esp.conf` | EFI system partition | 2G fixed |
+| `10-root-a-verity.conf`, `20-root-b-verity.conf` | dm-verity hash trees | 400M fixed each |
+| `11-root-a.conf`, `21-root-b.conf` | Root slots A and B | 5G to 20G, weight 200 |
+| `90-data.conf` | Encrypted `/var`, `/home`, `/srv`, `/etc` | at least 256M, no maximum, weight 1000 |
+
+Fixed partitions have `Weight=0`, so only the slots and data share the free space. Slots A and B have equal
+settings so an update can always swap them. To change the split, edit the numbers in these files and run
+`./plan-partitions.sh <disk-size>` to see the result before building.
+
+With the shipped values, first boot gives:
+
+| Disk | Slot A | Slot B | Data |
+|---|---|---|---|
+| 16G | 5G | 5G | 3.2G |
+| 32G | 5G | 5G | 19.2G |
+| 64G | 8.7G | 8.7G | 43.7G |
+| 128G | 17.8G | 17.8G | 89.4G |
+| 256G and larger | 20G | 20G | the rest |
+
+The disk image carries only the partitions that have a file in `config/partitions/disk-image/`: the ESP,
+slot A and its verity partition. Those files add this build's content (UUIDs, block data). The partitions
+without one are created on first boot.
+
+## Changing things
+
+| To | Edit |
+|---|---|
+| Add or remove a package | a list in `config/packages/`, or add a list and build with `PACKAGE_LISTS="base containers mylist"` |
+| Add a file, unit or setting to the OS | a file under `config/rootfs/` at its final path |
+| Change what the initrd does | `config/initrd/`; every `.service` and `.mount` unit there is enabled automatically |
+| Add a kernel module to the initrd | `config/initrd-modules.txt` |
+| Change kernel arguments | `config/boot/cmdline.txt`, or `EXTRA_CMDLINE` for one build |
+| Resize the slots or data | `config/partitions/*.conf`, checked with `./plan-partitions.sh` |
+| Use another Fedora release | `FEDORA_RELEASE` in the `Containerfile` |
+| Add hardware firmware | build with `PACKAGE_LISTS="base containers firmware"` |
 
 ## Before real hardware
 
-- The bootstrap LUKS key (`keys/data.key`) is inside the initrd, readable from the ESP. Add a passphrase or
-  TPM2 keyslot with `systemd-cryptenroll`, then remove slot 0 with `cryptsetup luksKillSlot`.
-- With Secure Boot on, enrol `boot.der` through MOK: `mokutil --import /efi/keys/boot.der`.
-- SELinux is enforcing. `audit=1` on the command line shows denials.
-- Multiple myos disks attached at once can collide on the `esp` and `data` partition labels.
-- The first boot sets the root password from a credential (`passwd.hashed-password.root`) or prompts for it.
+- `keys/data.key` is the bootstrap LUKS key and sits in the initrd on the unencrypted ESP. Add a passphrase
+  or TPM2 keyslot with `systemd-cryptenroll`, then remove slot 0 with `cryptsetup luksKillSlot`.
+- With Secure Boot on, enrol the signing certificate: `mokutil --import /efi/keys/boot.der`.
+- SELinux is enforcing. Add `audit=1` to the command line to see denials.
+- Two myos disks attached at once can collide on the `esp` and `data` partition labels.
+- First boot takes the root password from the `passwd.hashed-password.root` credential, or prompts for it.
+- The disk needs at least 13G for both slots and a data partition.
