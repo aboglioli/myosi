@@ -1,0 +1,71 @@
+# Core system. One package per line; text after # is ignored.
+
+# init, devices, networking, logging
+systemd
+systemd-udev
+systemd-networkd
+systemd-resolved
+systemd-container
+systemd-pam
+systemd-boot-unsigned
+kernel
+kmod
+dbus-broker
+polkit
+
+# boot chain (the signed shim is Fedora's; sd-boot and the UKI are signed at build time)
+shim-x64
+efibootmgr
+mokutil
+
+# storage and encryption
+btrfs-progs
+cryptsetup
+e2fsprogs
+dosfstools
+util-linux
+tpm2-tss
+tpm2-tools
+
+# mandatory access control
+selinux-policy-targeted
+policycoreutils
+libselinux-utils
+container-selinux
+
+# access
+openssh-server
+openssh-clients
+sudo
+shadow-utils
+passwd
+
+# shell and base tools
+bash
+coreutils
+findutils
+grep
+sed
+gawk
+tar
+gzip
+xz
+zstd
+less
+nano
+procps-ng
+hostname
+iproute
+iputils
+curl
+which
+file
+git
+jq
+glibc-langpack-en
+nftables
+zram-generator-defaults
+
+# kept so Homebrew (userland packages) has what its installer expects
+gcc
+make

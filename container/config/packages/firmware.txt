@@ -1,0 +1,4 @@
+# Hardware firmware and CPU microcode. Large; enabled with FIRMWARE=yes.
+linux-firmware
+microcode_ctl
+amd-ucode-firmware

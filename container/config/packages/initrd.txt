@@ -1,0 +1,13 @@
+# What the initrd needs to reach the root: veritysetup (systemd), cryptsetup, btrfs and the repart tooling.
+systemd
+systemd-udev
+kmod
+util-linux
+bash
+coreutils
+cryptsetup
+btrfs-progs
+dosfstools
+e2fsprogs
+attr
+tpm2-tss

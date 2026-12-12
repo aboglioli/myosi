@@ -1,0 +1,12 @@
+# Containers: rootless podman and system containers with Incus.
+podman
+skopeo
+buildah
+crun
+netavark
+aardvark-dns
+passt
+passt-selinux
+distrobox
+incus
+incus-tools
