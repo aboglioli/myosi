@@ -1,0 +1,19 @@
+[Transfer]
+ProtectVersion=%A
+Verify=no
+
+[Source]
+Type=url-file
+Path=https://github.com/aboglioli/myosi/releases/latest/download/
+MatchPattern=myos_@v_%a.efi
+
+[Target]
+Type=regular-file
+Path=/efi/EFI/Linux
+MatchPattern=myos_@v_%a+@l-@d.efi \
+             myos_@v_%a+@l.efi \
+             myos_@v_%a.efi
+Mode=0644
+TriesLeft=3
+TriesDone=0
+InstancesMax=2
