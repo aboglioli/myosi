@@ -113,10 +113,8 @@ strip_buildroot_dnf() {
 # real NEEDED consumers of libavcodec/libavformat/libavutil/
 # libswresample. The -free libs therefore land in that sysext and
 # shadow the desktop sysext's RPM Fusion copies, leaving the whole
-# host without H.264/HEVC —
-# including QtWebEngine, which links the SYSTEM libavcodec, so every
-# Qt browser reported "unsupported browser" on video sites while
-# /usr/bin/ffmpeg (unshadowed, from the desktop layer) looked fine.
+# host without H.264/HEVC for anything linking the SYSTEM libavcodec,
+# while /usr/bin/ffmpeg (unshadowed, from the desktop layer) looked fine.
 #
 # Swap rather than remove: a sysext enabled WITHOUT desktop still needs
 # a working libavcodec for whatever pulled it in, and rpm -e would have

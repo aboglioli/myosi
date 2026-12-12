@@ -18,8 +18,9 @@ sysext_install --allowerasing ffmpeg
 # explicit gate because rpmfusion-*.repo carry skip_if_unavailable=True:
 # a mirror outage would leave `ffmpeg` resolving to Fedora's ffmpeg-free
 # (it Provides ffmpeg), the build would succeed, and the loss would only
-# surface later as video sites refusing to play. QtWebEngine links the
-# system libavcodec, so the desktop browser is the first casualty.
+# surface later as video failing to play. Every native media consumer
+# (libheif, thumbnailers, any app linking the system libavcodec) is
+# affected.
 if ! chroot "$BUILDROOT" rpm -q ffmpeg-libs >/dev/null 2>&1; then
     echo "ERROR: ffmpeg-libs absent after the swap — the desktop sysext" >&2
     echo "       would ship without H.264/HEVC. Check RPM Fusion mirrors." >&2

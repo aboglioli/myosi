@@ -314,27 +314,16 @@ next section.
 ### The codec stack: full ffmpeg, and why it needs guarding
 
 Fedora's `ffmpeg-free` / `libav*-free` are built with an explicit
-`--enable-decoder=` allowlist that omits `h264` and `hevc`, and the
-base image's `noopenh264` is, by its own summary, a *"Fake
-implementation of the OpenH264 library"*. Two image-side decisions undo
-that:
+`--enable-decoder=` allowlist that omits `h264` and `hevc`. An
+image-side decision undoes that:
 
-- **base** ships Cisco's real `openh264` (repo file in
-  `mkosi.sandbox/`), which `Obsoletes: noopenh264`. Narrow but real:
-  `libQt6WebEngineCore.so` imports `WelsCreateSVCEncoder` /
-  `WelsDestroySVCEncoder` and none of the decoder entry points, so
-  openh264 is the browser's **WebRTC H.264 encoder** and nothing else —
-  playback decoding is `libavcodec`'s native `h264` throughout.
 - **desktop** swaps `ffmpeg-free` for RPM Fusion's `ffmpeg` in its
   `mkosi.postinst` — `--allowerasing`, because both Provide `ffmpeg`
   and `Packages=` has no per-package erase.
 
-This matters far beyond the `ffmpeg` CLI: Fedora's `qt6-qtwebengine`
-links the **system** `libavcodec.so.62` / `libavformat.so.62` /
-`libavutil.so.60`, so a QtWebEngine browser's H.264 and AAC support is
-exactly whatever `libavcodec` the merged `/usr` resolves to. Chromium-based
-engines report the loss as "unsupported browser" on video sites, which
-reads like a user-agent problem and is not one.
+This matters far beyond the `ffmpeg` CLI: anything linking the system
+`libavcodec.so.62` / `libavformat.so.62` / `libavutil.so.60` gets exactly the
+codecs the merged `/usr` resolves to.
 
 The trap: `nvidia-settings` pulls in GTK, and with it `libheif`,
 `libchromaprint` and localsearch's `libextract-libav.so` — all real
@@ -365,25 +354,6 @@ To check a running host:
 ffmpeg -hide_banner -h decoder=hevc   # must NOT say "no decoders ... available"
 ffmpeg -hide_banner -decoders | grep -w h264
 ```
-
-In qutebrowser, `qute://version` and `chrome://gpu` report the
-QtWebEngine/Chromium build and whether rasterisation, WebGL and video
-decode are hardware accelerated.
-
-qutebrowser costs the desktop sysext about **440 MB installed**, 291 MB
-of which is `qt6-qtwebengine` — the largest single entry in the desktop
-package set. Twitch may still serve an "unsupported browser" page after
-the codecs are fixed, because it allowlists user agents; that is a
-per-site `content.headers.user_agent` override in the user's own
-`~/.config/qutebrowser/config.py`, not an image concern.
-
-`qt6-qtwebengine-devtools` rides along because Fedora packages
-`qtwebengine_devtools_resources.pak` separately from the engine, and
-qutebrowser's `:devtools` (`wi`) refuses to open without it — the
-inspector reports "QtWebEngine devtools resources not found" instead of
-falling back to anything. Remote debugging over
-`qt.args = ["remote-debugging-port=..."]` works either way, since the
-attaching browser brings its own frontend.
 
 ### Kernel-module sysexts + the depmod overlay
 
