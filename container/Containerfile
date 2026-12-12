@@ -19,12 +19,12 @@ ARG PACKAGE_LISTS="base containers virt nvidia"
 
 
 FROM registry.fedoraproject.org/fedora:${FEDORA_RELEASE} AS toolbox
-RUN dnf5 --assumeyes --setopt=install_weak_deps=False install \
+RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
+    dnf5 --assumeyes --setopt=install_weak_deps=False install \
         erofs-utils veritysetup cryptsetup util-linux \
         sbsigntools systemd-ukify python3-pefile systemd-udev \
         dosfstools mtools \
         openssl cpio zstd kmod gawk findutils \
-    && dnf5 clean all
 COPY config/repos/ /etc/yum.repos.d/
 
 
@@ -33,7 +33,8 @@ ARG PACKAGE_LISTS
 ENV PACKAGE_LISTS=${PACKAGE_LISTS}
 COPY scripts/build-kernel-modules.sh /scripts/
 COPY config/kernel-modules /config/kernel-modules
-RUN /scripts/build-kernel-modules.sh /config/kernel-modules /out
+RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
+    /scripts/build-kernel-modules.sh /config/kernel-modules /out
 
 
 FROM toolbox AS rootfs
@@ -45,7 +46,8 @@ ENV FEDORA_RELEASE=${FEDORA_RELEASE} VERSION=${VERSION} LOCAL_RPMS=/kernel-modul
 COPY scripts/install-packages.sh /scripts/
 COPY config/packages /config/packages
 COPY --from=kernel-modules /out/ /kernel-modules/
-RUN /scripts/install-packages.sh /rootfs $(printf '/config/packages/%s.txt ' ${PACKAGE_LISTS})
+RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
+    /scripts/install-packages.sh /rootfs $(printf '/config/packages/%s.txt ' ${PACKAGE_LISTS})
 
 COPY scripts/sign-kernel-modules.sh /scripts/
 RUN --mount=type=secret,id=boot.key --mount=type=secret,id=boot.crt \
@@ -64,11 +66,13 @@ RUN /scripts/configure-rootfs.sh /rootfs \
 FROM toolbox AS initrd
 ARG FEDORA_RELEASE
 ARG SOURCE_DATE_EPOCH=0
-ENV FEDORA_RELEASE=${FEDORA_RELEASE} SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}
+ARG BUILD_MODE=release
+ENV FEDORA_RELEASE=${FEDORA_RELEASE} SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} BUILD_MODE=${BUILD_MODE}
 
 COPY scripts/install-packages.sh /scripts/
 COPY config/packages/initrd.txt /config/packages/initrd.txt
-RUN /scripts/install-packages.sh /initrd-root /config/packages/initrd.txt
+RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
+    /scripts/install-packages.sh /initrd-root /config/packages/initrd.txt
 
 COPY scripts/assemble-initrd.sh /scripts/
 COPY config/initrd /config/initrd
@@ -89,7 +93,8 @@ RUN --mount=type=secret,id=data.key \
 FROM toolbox AS sealed-root
 ARG VERSION=dev
 ARG SOURCE_DATE_EPOCH=0
-ENV VERSION=${VERSION} SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}
+ARG BUILD_MODE=release
+ENV VERSION=${VERSION} SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} BUILD_MODE=${BUILD_MODE}
 
 COPY scripts/seal-root.sh /scripts/
 RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \

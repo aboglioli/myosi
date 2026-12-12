@@ -3,14 +3,16 @@
 #
 # Usage: build.sh <command>
 #   keys     create the boot signing key and the bootstrap data key if they are missing
-#   rootfs   build the root into the local image myos-rootfs
-#   initrd   build the initrd into the local image myos-initrd
-#   image    build everything and write the artifacts to out/
+#   rootfs        build the root into the local image myos-rootfs (the root is at /rootfs)
+#   kernel-modules, initrd, sealed-root
+#                 likewise: build up to that stage into the local image myos-<stage>
+#   image         build everything and write the artifacts to out/
 #
 # Environment (all optional):
 #   MYOS_VERSION        image version, default: today's date plus .01
 #   SOURCE_DATE_EPOCH   timestamp baked into the artifacts, default: time of the last commit
 #   PACKAGE_LISTS       package lists from config/packages to install, default: "base containers virt nvidia"
+#   BUILD_MODE          release (default): best compression; dev: fast to build, larger artifacts
 #   EXTRA_CMDLINE       kernel arguments appended to the UKI command line, e.g. "console=ttyS0"
 
 set -euo pipefail
@@ -23,6 +25,7 @@ readonly VERSION=${MYOS_VERSION:-$(date -u +%Y.%m.%d).01}
 readonly SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date -u +%s)}
 readonly PACKAGE_LISTS=${PACKAGE_LISTS:-base containers virt nvidia}
 readonly EXTRA_CMDLINE=${EXTRA_CMDLINE:-}
+readonly BUILD_MODE=${BUILD_MODE:-release}
 
 usage() {
     sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -58,6 +61,7 @@ podman_build() {
         --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
         --build-arg "PACKAGE_LISTS=$PACKAGE_LISTS" \
         --build-arg "EXTRA_CMDLINE=$EXTRA_CMDLINE" \
+        --build-arg "BUILD_MODE=$BUILD_MODE" \
         --secret "id=data.key,src=$KEYS_DIR/data.key" \
         --secret "id=boot.key,src=$KEYS_DIR/boot.key" \
         --secret "id=boot.crt,src=$KEYS_DIR/boot.crt" \
@@ -68,7 +72,7 @@ main() {
     local command=${1:-}
     case $command in
         keys) create_keys ;;
-        rootfs | initrd)
+        rootfs | kernel-modules | initrd | sealed-root)
             create_keys
             podman_build "$command" --tag "myos-$command"
             ;;

@@ -8,6 +8,7 @@ set -euo pipefail
 
 readonly FEDORA_RELEASE=${FEDORA_RELEASE:?set FEDORA_RELEASE}
 readonly LOCAL_RPMS=${LOCAL_RPMS:-}
+readonly DNF_CACHE=/var/cache/libdnf5
 readonly UNUSED_KERNEL_INSTALL_HOOKS=(20-grub.install 50-dracut.install 51-dracut-rescue.install)
 
 package_names() {
@@ -27,12 +28,12 @@ install_packages() {
     shift
     dnf5 --assumeyes --installroot="$root" --releasever="$FEDORA_RELEASE" --use-host-config \
         --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
+        --setopt=cachedir="$DNF_CACHE" --setopt=keepcache=1 \
         install "$@"
 }
 
 remove_package_manager_state() {
     local root=$1
-    dnf5 --installroot="$root" --use-host-config clean all
     rm -rf "$root"/var/cache/* "$root"/var/lib/dnf "$root"/var/log/*
 }
 
