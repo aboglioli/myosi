@@ -7,6 +7,7 @@
 set -euo pipefail
 
 readonly MODULE_DIRS=(/usr/share/myos/just /etc/myos/just)
+JUSTFILE=
 
 generate_justfile() {
     local dir module
@@ -20,14 +21,13 @@ generate_justfile() {
 }
 
 main() {
-    local justfile
-    justfile=$(mktemp --suffix=.just)
-    trap 'rm -f "$justfile"' EXIT
-    generate_justfile > "$justfile"
+    JUSTFILE=$(mktemp --suffix=.just)
+    trap 'rm -f "$JUSTFILE"' EXIT
+    generate_justfile > "$JUSTFILE"
 
     case ${1:---list} in
-        --list | -l) just --justfile "$justfile" --list --unsorted ;;
-        *) just --justfile "$justfile" --working-directory / "$@" ;;
+        --list | -l) just --justfile "$JUSTFILE" --list --unsorted ;;
+        *) just --justfile "$JUSTFILE" --working-directory / "$@" ;;
     esac
 }
 
