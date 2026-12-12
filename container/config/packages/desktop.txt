@@ -1,0 +1,65 @@
+# Desktop: niri (Wayland compositor) on greetd + tuigreet, PipeWire audio, Flatpak for applications.
+
+# compositor, login and session
+niri
+greetd
+tuigreet
+xwayland-satellite
+xorg-x11-server-Xwayland
+xdg-desktop-portal
+xdg-desktop-portal-gnome
+xdg-desktop-portal-gtk
+polkit
+gnome-keyring
+pinentry-qt
+power-profiles-daemon
+
+# terminal, bar, launcher, notifications, lock screen, screenshots, clipboard, brightness
+foot
+ghostty
+waybar
+fuzzel
+dunst
+swaylock
+grim
+slurp
+wl-clipboard
+brightnessctl
+
+# graphics: Mesa for Intel and AMD, Vulkan, VA-API and diagnostics
+mesa-dri-drivers
+mesa-vulkan-drivers
+vulkan-loader
+libva-intel-media-driver
+libva-utils
+igt-gpu-tools
+vulkan-tools
+libxkbcommon
+fontconfig
+
+# audio
+pipewire
+pipewire-alsa
+pipewire-jack-audio-connection-kit
+pipewire-pulseaudio
+wireplumber
+pulseaudio-utils
+alsa-utils
+
+# Bluetooth
+bluez
+blueman
+
+# network applet
+network-manager-applet
+
+# codecs: RPM Fusion's full ffmpeg replaces Fedora's ffmpeg-free, which lacks H.264 and HEVC.
+# Cisco's openh264 replaces the fake noopenh264. See desktop.verify.
+ffmpeg
+openh264
+
+# applications
+flatpak
+qutebrowser
+qt6-qtwebengine-devtools
+qt6-qtwayland

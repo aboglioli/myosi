@@ -1,0 +1,14 @@
+[Unit]
+Description=Add the Flathub remote to the system Flatpak installation
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/myos/flatpak-setup
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

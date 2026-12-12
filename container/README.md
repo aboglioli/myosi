@@ -80,8 +80,14 @@ layers). A file nobody touched keeps following the image; a file this host chang
 
 ## Features
 
-The default build installs four package lists from `config/packages/`: `base`, `containers` (podman, Incus,
-distrobox), `virt` (QEMU/KVM, libvirt, swtpm) and `nvidia`.
+The default build installs five package lists from `config/packages/`: `base`, `containers` (podman, Incus,
+distrobox), `virt` (QEMU/KVM, libvirt, swtpm), `nvidia` and `desktop`.
+
+The desktop is niri on greetd with tuigreet, PipeWire audio, Bluetooth, and Flatpak (Flathub is added on
+first network connection) for applications; qutebrowser and ghostty are installed. `desktop.verify` checks
+that RPM Fusion's full ffmpeg really replaced Fedora's, since the browser's H.264 support depends on it.
+Any list may have a `<name>.verify` file with packages that must (or, with `!`, must not) be installed.
+With a display manager installed the default boot target is `graphical.target`.
 
 The NVIDIA driver uses the open kernel modules (Turing and newer GPUs). `config/kernel-modules/nvidia.sh`
 rebuilds the module from RPM Fusion's source for the exact kernel the root installs, and

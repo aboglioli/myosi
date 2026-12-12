@@ -35,7 +35,23 @@ reset_machine_identity() {
 apply_service_presets() {
     local root=$1
     systemctl --root="$root" preset-all
-    systemctl --root="$root" set-default multi-user.target
+    systemctl --root="$root" --global preset-all
+    systemctl --root="$root" set-default "$(default_target "$root")"
+}
+
+default_target() {
+    local root=$1
+    if [ -e "$root/usr/lib/systemd/system/greetd.service" ]; then
+        echo graphical.target
+    else
+        echo multi-user.target
+    fi
+}
+
+compile_glib_schemas() {
+    local root=$1
+    [ -d "$root/usr/share/glib-2.0/schemas" ] || return 0
+    glib-compile-schemas "$root/usr/share/glib-2.0/schemas"
 }
 
 rebuild_module_index() {
@@ -63,6 +79,7 @@ main() {
     stamp_image_version "$root"
     reset_machine_identity "$root"
     apply_service_presets "$root"
+    compile_glib_schemas "$root"
     rebuild_module_index "$root"
     label_factory_etc_like_etc "$root"
     create_mount_points "$root"

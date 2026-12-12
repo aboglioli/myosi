@@ -15,7 +15,7 @@
 # where `RUN --mount=type=secret` puts them for that one step.
 
 ARG FEDORA_RELEASE=45
-ARG PACKAGE_LISTS="base containers virt nvidia"
+ARG PACKAGE_LISTS="base containers virt nvidia desktop"
 
 
 FROM registry.fedoraproject.org/fedora:${FEDORA_RELEASE} AS toolbox
@@ -24,7 +24,7 @@ RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
         erofs-utils veritysetup cryptsetup util-linux \
         sbsigntools systemd-ukify python3-pefile systemd-udev \
         dosfstools mtools \
-        openssl cpio zstd kmod gawk findutils
+        openssl cpio zstd kmod gawk findutils glib2-devel
 COPY config/repos/ /etc/yum.repos.d/
 
 
@@ -48,6 +48,9 @@ COPY config/packages /config/packages
 COPY --from=kernel-modules /out/ /kernel-modules/
 RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
     /scripts/install-packages.sh /rootfs $(printf '/config/packages/%s.txt ' ${PACKAGE_LISTS})
+
+COPY scripts/verify-packages.sh /scripts/
+RUN /scripts/verify-packages.sh /rootfs /config/packages ${PACKAGE_LISTS}
 
 COPY scripts/sign-kernel-modules.sh /scripts/
 RUN --mount=type=secret,id=boot.key --mount=type=secret,id=boot.crt \

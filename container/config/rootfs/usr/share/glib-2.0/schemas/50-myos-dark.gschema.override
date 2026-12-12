@@ -1,0 +1,5 @@
+# Dark preference for everything that does not read GTK_THEME: Qt apps and Flatpaks ask
+# xdg-desktop-portal, which answers from this key. The stock value means "no preference"
+# and Qt then picks its light palette.
+[org.gnome.desktop.interface]
+color-scheme='prefer-dark'

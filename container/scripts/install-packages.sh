@@ -28,7 +28,7 @@ install_packages() {
     shift
     dnf5 --assumeyes --installroot="$root" --releasever="$FEDORA_RELEASE" --use-host-config \
         --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
-        --setopt=cachedir="$DNF_CACHE" --setopt=keepcache=1 \
+        --setopt=cachedir="$DNF_CACHE" --setopt=keepcache=1 --allowerasing \
         install "$@"
 }
 

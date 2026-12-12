@@ -1,0 +1,9 @@
+# tuigreet is a text greeter on tty1; Enter starts niri. F3 picks another session.
+# No --remember: tuigreet would cache the last user in /var/cache/tuigreet, which the SELinux
+# policy keeps outside what the greeter's domain may write.
+[terminal]
+vt = 1
+
+[default_session]
+command = "tuigreet --time --asterisks --cmd niri-session"
+user = "greetd"

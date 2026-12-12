@@ -29,3 +29,8 @@ enable nvidia-cdi-refresh.path
 enable nvidia-suspend.service
 enable nvidia-resume.service
 enable nvidia-hibernate.service
+
+enable greetd.service
+enable bluetooth.service
+enable power-profiles-daemon.service
+enable flatpak-setup.service
