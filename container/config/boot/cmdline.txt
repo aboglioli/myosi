@@ -1,3 +1,4 @@
+root=dissect
 rootfstype=erofs
 ro
 rd.systemd.verity=1

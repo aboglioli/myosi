@@ -62,7 +62,7 @@ main() {
 
     start_tpm
     local -a firmware
-    read -r -a firmware < <(firmware_arguments | tr '\n' ' ')
+    mapfile -t firmware < <(firmware_arguments | xargs -n1)
 
     exec qemu-system-x86_64 \
         "${firmware[@]}" -cpu host -m 4096 -smp 4 \
