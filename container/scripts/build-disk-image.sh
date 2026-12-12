@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Writes the disk image with systemd-repart. The definitions are the ones the running system uses on first
+# boot (config/partitions); the disk-image/ extras add this build's content to the partitions it ships.
+# The two verity partitions take their UUIDs from the root hash, as the Discoverable Partitions
+# Specification expects, so the booted system can match them to the hash on the kernel command line.
+#
+# Usage: build-disk-image.sh <esp-dir> <sealed-root-dir> <partitions-dir> <output>
+
+set -euo pipefail
+
+uuid_from_hex() {
+    sed -E 's/(.{8})(.{4})(.{4})(.{4})(.{12})/\1-\2-\3-\4-\5/' <<< "$1"
+}
+
+render_definitions() {
+    local partitions=$1 root_uuid=$2 verity_uuid=$3 output=$4 extras name
+    mkdir -p "$output"
+    for extras in "$partitions"/disk-image/*.conf; do
+        name=$(basename "$extras")
+        {
+            cat "$partitions/$name"
+            sed -e "s/@ROOT_UUID@/$root_uuid/" -e "s/@VERITY_UUID@/$verity_uuid/" "$extras"
+        } > "$output/$name"
+    done
+}
+
+main() {
+    local esp=$1 sealed_root=$2 partitions=$3 output=$4
+    local root_hash root_uuid verity_uuid workdir
+    root_hash=$(cat "$sealed_root/root.hash")
+    root_uuid=$(uuid_from_hex "${root_hash:0:32}")
+    verity_uuid=$(uuid_from_hex "${root_hash:32:32}")
+
+    workdir=$(mktemp -d)
+    mkdir -p "$workdir/root/blocks"
+    cp -R "$esp" "$workdir/root/esp"
+    cp "$sealed_root/root.erofs" "$sealed_root/root.verity" "$workdir/root/blocks/"
+    render_definitions "$partitions" "$root_uuid" "$verity_uuid" "$workdir/definitions"
+
+    mkdir -p "$(dirname "$output")"
+    systemd-repart --definitions="$workdir/definitions" --root="$workdir/root" \
+        --empty=create --size=auto --offline=yes --seed="$root_uuid" \
+        --dry-run=no --json=off "$output"
+    rm -rf "$workdir"
+}
+
+main "$@"

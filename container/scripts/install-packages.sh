@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Installs the packages named in the given list files into a root directory with dnf5.
+#
+# Usage: install-packages.sh <root> <package-list>...
+# Environment: FEDORA_RELEASE
+
+set -euo pipefail
+
+readonly FEDORA_RELEASE=${FEDORA_RELEASE:?set FEDORA_RELEASE}
+readonly UNUSED_KERNEL_INSTALL_HOOKS=(20-grub.install 50-dracut.install 51-dracut-rescue.install)
+
+package_names() {
+    sed -e 's/#.*//' "$@" | tr -s ' \t\n' '\n' | sed '/^$/d' | sort -u
+}
+
+mask_unused_kernel_install_hooks() {
+    local root=$1 hook
+    mkdir -p "$root/etc/kernel/install.d"
+    for hook in "${UNUSED_KERNEL_INSTALL_HOOKS[@]}"; do
+        ln -sf /dev/null "$root/etc/kernel/install.d/$hook"
+    done
+}
+
+install_packages() {
+    local root=$1
+    shift
+    dnf5 --assumeyes --installroot="$root" --releasever="$FEDORA_RELEASE" --use-host-config \
+        --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
+        install "$@"
+}
+
+remove_package_manager_state() {
+    local root=$1
+    dnf5 --installroot="$root" --use-host-config clean all
+    rm -rf "$root"/var/cache/* "$root"/var/lib/dnf "$root"/var/log/*
+}
+
+main() {
+    local root=$1
+    shift
+    local packages
+    mapfile -t packages < <(package_names "$@")
+
+    echo "Installing ${#packages[@]} packages into $root"
+    mask_unused_kernel_install_hooks "$root"
+    install_packages "$root" "${packages[@]}"
+    remove_package_manager_state "$root"
+}
+
+main "$@"

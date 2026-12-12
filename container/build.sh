@@ -1,25 +1,52 @@
 #!/usr/bin/env bash
+# Builds myos with podman. Artifacts are written to out/.
+#
+# Usage: build.sh <command>
+#   keys     create the boot signing key and the bootstrap data key if they are missing
+#   rootfs   build the root into the local image myos-rootfs
+#   initrd   build the initrd into the local image myos-initrd
+#   image    build everything and write the artifacts to out/
+#
+# Environment (all optional):
+#   MYOS_VERSION        image version, default: today's date plus .01
+#   SOURCE_DATE_EPOCH   timestamp baked into the artifacts, default: time of the last commit
+#   PACKAGE_LISTS       package lists from config/packages to install, default: "base containers"
+#   EXTRA_CMDLINE       kernel arguments appended to the UKI command line, e.g. "console=ttyS0"
+
 set -euo pipefail
 
 cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 
-version=${MYOS_VERSION:-$(date -u +%Y.%m.%d).01}
-epoch=${SOURCE_DATE_EPOCH:-$(date -u +%s)}
+readonly KEYS_DIR=keys
+readonly OUTPUT_DIR=out
+readonly VERSION=${MYOS_VERSION:-$(date -u +%Y.%m.%d).01}
+readonly SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date -u +%s)}
+readonly PACKAGE_LISTS=${PACKAGE_LISTS:-base containers}
+readonly EXTRA_CMDLINE=${EXTRA_CMDLINE:-}
 
-generate_keys() {
-    mkdir -p keys
-    chmod 700 keys
-    if [ ! -f keys/boot.key ]; then
-        openssl req -newkey rsa:4096 -keyout keys/boot.key -x509 -sha384 -days 1825 -nodes \
-            -subj "/CN=myos Boot/O=myos/" \
-            -addext "extendedKeyUsage=1.3.6.1.5.5.7.3.3,1.3.6.1.4.1.311.10.3.6" \
-            -out keys/boot.crt
-        openssl x509 -in keys/boot.crt -outform DER -out keys/boot.der
-    fi
-    if [ ! -f keys/data.key ]; then
-        head -c 32 /dev/urandom > keys/data.key
-    fi
-    chmod 600 keys/*.key
+usage() {
+    sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    exit 2
+}
+
+create_boot_key() {
+    [ -f "$KEYS_DIR/boot.key" ] && return
+    openssl req -newkey rsa:4096 -keyout "$KEYS_DIR/boot.key" -out "$KEYS_DIR/boot.crt" \
+        -x509 -sha384 -days 1825 -nodes -subj "/CN=myos Boot/O=myos/" \
+        -addext "extendedKeyUsage=1.3.6.1.5.5.7.3.3,1.3.6.1.4.1.311.10.3.6"
+}
+
+create_data_key() {
+    [ -f "$KEYS_DIR/data.key" ] && return
+    head -c 32 /dev/urandom > "$KEYS_DIR/data.key"
+}
+
+create_keys() {
+    mkdir -p "$KEYS_DIR"
+    chmod 700 "$KEYS_DIR"
+    create_boot_key
+    create_data_key
+    chmod 600 "$KEYS_DIR"/*.key
 }
 
 podman_build() {
@@ -27,33 +54,30 @@ podman_build() {
     shift
     podman build \
         --security-opt label=disable \
-        --build-arg "VERSION=$version" \
-        --build-arg "SOURCE_DATE_EPOCH=$epoch" \
-        --build-arg "CONTAINERS=${CONTAINERS:-yes}" \
-        --build-arg "FIRMWARE=${FIRMWARE:-no}" \
-        --build-arg "EXTRA_CMDLINE=${EXTRA_CMDLINE:-}" \
-        --secret id=data.key,src=keys/data.key \
-        --secret id=boot.key,src=keys/boot.key \
-        --secret id=boot.crt,src=keys/boot.crt \
+        --build-arg "VERSION=$VERSION" \
+        --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
+        --build-arg "PACKAGE_LISTS=$PACKAGE_LISTS" \
+        --build-arg "EXTRA_CMDLINE=$EXTRA_CMDLINE" \
+        --secret "id=data.key,src=$KEYS_DIR/data.key" \
+        --secret "id=boot.key,src=$KEYS_DIR/boot.key" \
+        --secret "id=boot.crt,src=$KEYS_DIR/boot.crt" \
         --target "$target" "$@" .
 }
 
-case "${1:-}" in
-    keys) generate_keys ;;
-    rootfs)
-        generate_keys
-        podman_build rootfs -t myos-rootfs
-        ;;
-    initrd)
-        generate_keys
-        podman_build initrd -t myos-initrd
-        ;;
-    image)
-        generate_keys
-        podman_build artifacts --output "type=local,dest=out"
-        ;;
-    *)
-        echo "usage: $0 keys|rootfs|initrd|image" >&2
-        exit 2
-        ;;
-esac
+main() {
+    local command=${1:-}
+    case $command in
+        keys) create_keys ;;
+        rootfs | initrd)
+            create_keys
+            podman_build "$command" --tag "myos-$command"
+            ;;
+        image)
+            create_keys
+            podman_build artifacts --output "type=local,dest=$OUTPUT_DIR"
+            ;;
+        *) usage ;;
+    esac
+}
+
+main "$@"
