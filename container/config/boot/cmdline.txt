@@ -1,10 +1,9 @@
-root=dissect
 rootfstype=erofs
 ro
 rd.systemd.verity=1
 dm_verity.require_signatures=1
 systemd.image_policy=root=signed:var=encrypted:=ignore
-systemd.verity_root_options=panic-on-corruption,restart-on-corruption
+systemd.verity_root_options=panic-on-corruption,restart-on-corruption,root-hash-signature=/root.hash.p7s
 systemd.gpt_auto=0
 rd.systemd.gpt_auto=1
 lockdown=integrity

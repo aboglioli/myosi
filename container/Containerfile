@@ -131,7 +131,7 @@ RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \
 
 RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \
     --mount=type=secret,id=boot.key --mount=type=secret,id=boot.crt --mount=type=secret,id=pcr.key \
-    /scripts/build-uki.sh /rootfs /initrd.cpio.zst /microcode.cpio /sealed-root/root.hash \
+    /scripts/build-uki.sh /rootfs /initrd.cpio.zst /microcode.cpio /sealed-root/root.hash /sealed-root/root.p7s \
         /config/boot/cmdline.txt /esp/EFI/Linux/myos_${VERSION}_x86-64.efi
 
 RUN /scripts/build-disk-image.sh /esp /sealed-root /config/partitions /out/myos_${VERSION}_x86-64.raw
