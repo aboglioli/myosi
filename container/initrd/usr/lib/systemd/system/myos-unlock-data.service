@@ -1,0 +1,21 @@
+[Unit]
+Description=Unlock the encrypted data partition
+DefaultDependencies=no
+IgnoreOnIsolate=yes
+OnFailure=emergency.target
+After=sysroot.mount systemd-repart.service systemd-udevd.service cryptsetup-pre.target
+Wants=systemd-repart.service
+Before=sysroot-.etc.mount initrd.target initrd-switch-root.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutSec=infinity
+StandardOutput=journal+console
+StandardError=journal+console
+ExecStartPre=/usr/bin/udevadm wait --timeout=120 /dev/disk/by-partlabel/data
+ExecStart=/usr/lib/systemd/systemd-cryptsetup attach data /dev/disk/by-partlabel/data /usr/share/myos/keys/data.key luks,discard
+
+[Install]
+WantedBy=initrd.target initrd-switch-root.target

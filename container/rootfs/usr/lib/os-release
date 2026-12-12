@@ -1,0 +1,9 @@
+NAME="myos"
+PRETTY_NAME="myos"
+ID=myos
+ID_LIKE=fedora
+VERSION_ID=@VERSION@
+IMAGE_ID=myos
+IMAGE_VERSION=@VERSION@
+VARIANT_ID=base
+HOME_URL="https://github.com/aboglioli/myosi"

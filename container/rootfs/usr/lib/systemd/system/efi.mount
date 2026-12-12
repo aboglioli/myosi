@@ -1,0 +1,12 @@
+[Unit]
+Description=EFI system partition
+After=blockdev@dev-disk-by\x2dpartlabel-esp.target
+
+[Mount]
+What=/dev/disk/by-partlabel/esp
+Where=/efi
+Type=vfat
+Options=umask=0077,noatime
+
+[Install]
+WantedBy=local-fs.target

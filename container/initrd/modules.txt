@@ -1,0 +1,41 @@
+# Kernel modules the initrd carries (dependencies are resolved at build time).
+# Enough to find the disk, open verity and LUKS, and mount erofs, btrfs, overlay and vfat.
+
+# block devices
+virtio_blk
+virtio_pci
+virtio_scsi
+nvme
+ahci
+sd_mod
+sr_mod
+usb_storage
+uas
+xhci_pci
+mmc_block
+sdhci_pci
+
+# verity, encryption, filesystems
+dm_mod
+dm_verity
+dm_crypt
+erofs
+btrfs
+overlay
+vfat
+nls_cp437
+nls_iso8859_1
+loop
+
+# crypto used by dm-crypt and btrfs
+aesni_intel
+xts
+sha256_generic
+crc32c_generic
+xxhash_generic
+blake2b_generic
+zstd
+
+# TPM
+tpm_tis
+tpm_crb

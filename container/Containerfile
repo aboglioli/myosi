@@ -1,0 +1,280 @@
+# syntax=docker/dockerfile:1
+#
+# myos: a read-only, dm-verity protected Fedora-based OS built from a fresh root.
+# No mkosi, no bootc, no ostree. Stages:
+#
+#   toolbox  build tools
+#   rootfs   packages + configuration + factory /etc  (target: rootfs)
+#   initrd   systemd initrd as a cpio                 (target: initrd)
+#   image    erofs + verity + signed UKI + disk       (target: image)
+#
+# Build it with ./build.sh; the stages need --security-opt label=disable
+# because package scriptlets set SELinux contexts inside the build container.
+
+ARG FEDORA_RELEASE=45
+
+FROM registry.fedoraproject.org/fedora:${FEDORA_RELEASE} AS toolbox
+RUN dnf5 -y --setopt=install_weak_deps=False install \
+        erofs-utils sbsigntools systemd-ukify cryptsetup \
+        dosfstools mtools openssl cpio zstd xz kmod gawk findutils policycoreutils \
+        systemd-udev systemd-boot-unsigned python3-pefile \
+    && dnf5 clean all
+
+
+FROM toolbox AS rootfs
+ARG FEDORA_RELEASE
+ARG CONTAINERS=yes
+ARG FIRMWARE=no
+ARG VERSION=dev
+ARG SOURCE_DATE_EPOCH=0
+
+COPY packages /src/packages
+
+RUN <<'SCRIPT'
+set -euo pipefail
+package_list() {
+    sed -e 's/#.*//' "$@" | tr -s ' \t\n' '\n' | sed '/^$/d' | sort -u
+}
+lists=(/src/packages/base.txt)
+[ "$CONTAINERS" = yes ] && lists+=(/src/packages/containers.txt)
+[ "$FIRMWARE" = yes ] && lists+=(/src/packages/firmware.txt)
+package_list "${lists[@]}" > /packages.txt
+echo "installing $(wc -l < /packages.txt) packages"
+
+mkdir -p /rootfs/etc/kernel/install.d
+for hook in 20-grub.install 50-dracut.install 51-dracut-rescue.install; do
+    ln -s /dev/null "/rootfs/etc/kernel/install.d/$hook"
+done
+
+dnf5 -y --installroot=/rootfs --releasever="$FEDORA_RELEASE" --use-host-config \
+    --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
+    install $(cat /packages.txt)
+dnf5 --installroot=/rootfs --use-host-config clean all
+rm -rf /rootfs/var/cache/* /rootfs/var/lib/dnf /rootfs/var/log/*
+SCRIPT
+
+COPY rootfs/ /rootfs/
+COPY repart/runtime /rootfs/usr/lib/repart.d
+
+RUN --mount=type=secret,id=data.key \
+    install -D -m 0600 /run/secrets/data.key /rootfs/usr/share/myos/keys/data.key
+
+RUN <<'SCRIPT'
+set -euo pipefail
+cd /rootfs
+
+sed -i "s/@VERSION@/$VERSION/g" usr/lib/os-release
+mkdir -p usr/share/myos
+cat > usr/share/myos/version <<VERSION_FILE
+IMAGE_NAME=myos
+IMAGE_VERSION=$VERSION
+FEDORA_RELEASE=$FEDORA_RELEASE
+KERNEL_VERSION=$(ls usr/lib/modules | head -1)
+VERSION_FILE
+
+chmod 0000 etc/shadow etc/gshadow 2>/dev/null || true
+echo uninitialized > etc/machine-id
+
+systemctl --root=/rootfs preset-all
+systemctl --root=/rootfs set-default multi-user.target
+
+kver=$(ls usr/lib/modules | head -1)
+depmod -b /rootfs "$kver"
+test -s "usr/lib/modules/$kver/vmlinuz"
+
+subs=etc/selinux/targeted/contexts/files/file_contexts.subs
+echo "/usr/share/factory/etc /etc" >> "$subs"
+
+rm -rf root mnt srv home boot/* efi
+ln -s var/roothome root
+ln -s var/mnt mnt
+mkdir -p srv home efi boot .etc
+
+rm -rf usr/share/factory/etc
+mkdir -p usr/share/factory
+cp -a etc usr/share/factory/etc
+while IFS= read -r -d '' link; do
+    target=$(readlink "$link")
+    case "$target" in /*) continue ;; esac
+    relative=${link#usr/share/factory/etc/}
+    absolute=$(realpath -m -s "/etc/$(dirname "$relative")/$target")
+    [ -e "$absolute" ] && ln -sfn "$absolute" "$link"
+done < <(find usr/share/factory/etc -xtype l -print0)
+find etc -mindepth 1 -delete
+rm -rf var/* tmp/*
+SCRIPT
+
+
+FROM toolbox AS initrd
+ARG FEDORA_RELEASE
+ARG SOURCE_DATE_EPOCH=0
+
+COPY packages/initrd.txt /src/packages/initrd.txt
+COPY initrd /src/initrd
+COPY repart/runtime /src/repart
+COPY --from=rootfs /rootfs/usr/lib/modules /modules-root/usr/lib/modules
+
+RUN <<'SCRIPT'
+set -euo pipefail
+sed -e 's/#.*//' /src/packages/initrd.txt | tr -s ' \t\n' '\n' | sed '/^$/d' | sort -u > /initrd-packages.txt
+dnf5 -y --installroot=/initrd-root --releasever="$FEDORA_RELEASE" --use-host-config \
+    --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
+    install $(cat /initrd-packages.txt)
+dnf5 --installroot=/initrd-root --use-host-config clean all
+cd /initrd-root
+rm -rf var/cache/* var/lib/dnf var/log/* usr/share/doc usr/share/man usr/share/info usr/share/locale
+cp -a /src/initrd/. .
+mkdir -p usr/lib/repart.d usr/share/myos/keys
+cp /src/repart/*.conf usr/lib/repart.d/
+ln -sf usr/lib/systemd/systemd init
+echo 'NAME="myos initrd"' > etc/initrd-release
+echo 'ID=myos' >> etc/initrd-release
+mkdir -p etc/modules-load.d
+printf 'dm_verity\ndm_crypt\nerofs\nbtrfs\noverlay\nvfat\nloop\n' > etc/modules-load.d/myos.conf
+
+for unit in systemd-repart.service myos-unlock-data.service sysroot-.etc.mount \
+            myos-etc-prepare.service sysroot-etc.mount; do
+    systemctl --root=/initrd-root enable "$unit"
+done
+
+ln -s usr/lib /modules-root/lib
+kver=$(ls /modules-root/usr/lib/modules | head -1)
+modules=$(sed -e 's/#.*//' /src/initrd/modules.txt | tr -s ' \t\n' '\n' | sed '/^$/d')
+for module in $modules; do
+    modprobe -S "$kver" -d /modules-root --show-depends "$module" 2>/dev/null || true
+done | awk '$1 == "insmod" { print $2 }' | sort -u > /module-files.txt
+mkdir -p "usr/lib/modules/$kver"
+while read -r file; do
+    relative=${file#/modules-root/lib/modules/$kver/}
+    install -D -m 0644 "$file" "usr/lib/modules/$kver/$relative"
+done < /module-files.txt
+for index in modules.builtin modules.builtin.modinfo modules.order; do
+    cp "/modules-root/usr/lib/modules/$kver/$index" "usr/lib/modules/$kver/" 2>/dev/null || true
+done
+depmod -b /initrd-root "$kver"
+echo "initrd modules: $(wc -l < /module-files.txt)"
+SCRIPT
+
+RUN --mount=type=secret,id=data.key <<'SCRIPT'
+set -euo pipefail
+install -m 0600 /run/secrets/data.key /initrd-root/usr/share/myos/keys/data.key
+cd /initrd-root
+find . -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+mkdir -p /out
+find . -print0 | sort -z | cpio --null --create --format=newc --reproducible --quiet \
+    | zstd -19 -T0 -q -o /out/initrd.cpio.zst
+ls -lh /out/initrd.cpio.zst
+SCRIPT
+
+
+FROM toolbox AS sealed-root
+RUN dnf5 -y --setopt=install_weak_deps=False install veritysetup && dnf5 clean all
+ARG VERSION=dev
+ARG SOURCE_DATE_EPOCH=0
+
+RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs <<'SCRIPT'
+set -euo pipefail
+mkdir -p /out
+cd /out
+factory_contexts=/rootfs/usr/share/factory/etc/selinux/targeted/contexts/files/file_contexts
+
+# read-only root: erofs, labelled from the SELinux policy instead of xattrs on a live filesystem
+mkfs.erofs -zzstd,level=3 -T"$SOURCE_DATE_EPOCH" \
+    -U "$(printf '%s' "$VERSION" | sha256sum | cut -c1-32 | sed -E 's/(.{8})(.{4})(.{4})(.{4})(.{12})/\1-\2-\3-\4-\5/')" \
+    --file-contexts="$factory_contexts" root.erofs /rootfs
+
+# dm-verity hash tree; the root hash is pinned in the signed UKI
+salt=$(printf 'myos-%s' "$VERSION" | sha256sum | cut -c1-64)
+veritysetup format --salt="$salt" root.erofs root.verity | tee verity.log
+awk '/^Root hash:/ { print $3 }' verity.log > root.hash
+SCRIPT
+
+
+FROM toolbox AS image
+ARG VERSION=dev
+ARG SOURCE_DATE_EPOCH=0
+ARG EXTRA_CMDLINE=
+
+COPY --from=sealed-root /out /out
+COPY --from=initrd /out/initrd.cpio.zst /out/initrd.cpio.zst
+COPY boot /src/boot
+
+RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \
+    --mount=type=secret,id=boot.key --mount=type=secret,id=boot.crt <<'SCRIPT'
+set -euo pipefail
+export SOURCE_DATE_EPOCH
+cd /out
+
+kver=$(ls /rootfs/usr/lib/modules | head -1)
+efi_stub=/rootfs/usr/lib/systemd/boot/efi
+uki="myos_${VERSION}_x86-64.efi"
+root_hash=$(cat root.hash)
+uuid_of() { echo "$1" | sed -E 's/(.{8})(.{4})(.{4})(.{4})(.{12})/\1-\2-\3-\4-\5/'; }
+root_uuid=$(uuid_of "${root_hash:0:32}")
+verity_uuid=$(uuid_of "${root_hash:32:32}")
+
+# signed boot chain: shim (Fedora) -> systemd-boot (our key) -> UKI (our key)
+esp=/image-root/esp
+mkdir -p "$esp/EFI/BOOT" "$esp/EFI/Linux" "$esp/EFI/systemd" "$esp/loader" "$esp/keys"
+shim_dir=$(echo /rootfs/usr/lib/efi/shim/*/EFI/fedora)
+install -m 0644 "$shim_dir/shimx64.efi" "$esp/EFI/BOOT/BOOTX64.EFI"
+install -m 0644 "$shim_dir/mmx64.efi" "$esp/EFI/BOOT/mmx64.efi"
+sbsign --key /run/secrets/boot.key --cert /run/secrets/boot.crt \
+    --output "$esp/EFI/BOOT/grubx64.efi" "$efi_stub/systemd-bootx64.efi"
+cp "$esp/EFI/BOOT/grubx64.efi" "$esp/EFI/systemd/systemd-bootx64.efi"
+install -m 0644 /src/boot/loader.conf "$esp/loader/loader.conf"
+openssl x509 -in /run/secrets/boot.crt -outform DER -out "$esp/keys/boot.der"
+
+cmdline="$(grep -v '^#' /src/boot/cmdline.txt | tr '\n' ' ') roothash=$root_hash $EXTRA_CMDLINE"
+ukify build \
+    --linux="/rootfs/usr/lib/modules/$kver/vmlinuz" \
+    --initrd=/out/initrd.cpio.zst \
+    --cmdline="$cmdline" \
+    --os-release=@/rootfs/usr/lib/os-release \
+    --uname="$kver" \
+    --stub="$efi_stub/linuxx64.efi.stub" \
+    --secureboot-private-key=/run/secrets/boot.key \
+    --secureboot-certificate=/run/secrets/boot.crt \
+    --output="/out/$uki"
+install -m 0644 "/out/$uki" "$esp/EFI/Linux/$uki"
+
+# disk image: only the build-time slot; first boot repart adds slot B and the data partition
+mkdir -p /image-defs /image-root/blocks
+cp root.verity root.erofs /image-root/blocks/
+cat > /image-defs/00-esp.conf <<DEF
+[Partition]
+Type=esp
+Label=esp
+Format=vfat
+SizeMinBytes=1G
+SizeMaxBytes=1G
+CopyFiles=/esp:/
+DEF
+cat > /image-defs/10-root-a-verity.conf <<DEF
+[Partition]
+Type=root-verity
+Label=root-a-verity
+UUID=$verity_uuid
+CopyBlocks=/blocks/root.verity
+SizeMinBytes=64M
+SizeMaxBytes=64M
+DEF
+cat > /image-defs/11-root-a.conf <<DEF
+[Partition]
+Type=root
+Label=root-a
+UUID=$root_uuid
+CopyBlocks=/blocks/root.erofs
+SizeMinBytes=4G
+SizeMaxBytes=4G
+DEF
+systemd-repart --definitions=/image-defs --root=/image-root --empty=create --size=auto \
+    --offline=yes --seed="$root_uuid" --dry-run=no --json=off "/out/myos_${VERSION}_x86-64.raw"
+
+cp "$esp/keys/boot.der" /out/boot.der
+ls -lh /out
+SCRIPT
+
+
+FROM scratch AS artifacts
+COPY --from=image /out /

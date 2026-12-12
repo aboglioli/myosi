@@ -1,0 +1,17 @@
+[Unit]
+Description=/sysroot/.etc (btrfs subvolume holding the /etc overlay layers)
+DefaultDependencies=no
+IgnoreOnIsolate=yes
+OnFailure=emergency.target
+After=myos-unlock-data.service
+Wants=myos-unlock-data.service
+Before=myos-etc-prepare.service initrd.target initrd-switch-root.target
+
+[Mount]
+What=/dev/mapper/data
+Where=/sysroot/.etc
+Type=btrfs
+Options=defaults,noatime,compress=zstd:3,subvol=/etc
+
+[Install]
+WantedBy=initrd.target initrd-switch-root.target

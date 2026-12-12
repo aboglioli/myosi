@@ -1,0 +1,14 @@
+[Unit]
+Description=/home (btrfs subvolume on the encrypted data partition)
+After=dev-mapper-data.device
+BindsTo=dev-mapper-data.device
+Before=local-fs.target
+
+[Mount]
+What=/dev/mapper/data
+Where=/home
+Type=btrfs
+Options=defaults,noatime,compress=zstd:3,subvol=/home
+
+[Install]
+WantedBy=local-fs.target
