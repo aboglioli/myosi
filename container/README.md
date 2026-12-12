@@ -14,6 +14,20 @@ EXTRA_CMDLINE="console=ttyS0" ./build.sh image   # build everything into out/
 ./plan-partitions.sh 128G                        # preview how first boot partitions a 128G disk
 ```
 
+## Build modes and faster iteration
+
+`BUILD_MODE=release` (the default) compresses the root with erofs zstd level 19 and the initrd with zstd
+level 19: the smallest artifacts, for anything you ship. `BUILD_MODE=dev ./build.sh image` uses zstd levels
+1 and 3 instead: much faster to build, larger files. Only the `sealed-root`, `initrd` and `image` stages
+depend on the mode, so switching does not reinstall packages.
+
+Other ways to shorten a test cycle:
+
+- `PACKAGE_LISTS="base" ./build.sh image` skips containers, VMs and the NVIDIA module build.
+- dnf downloads are cached between builds, so a changed package list only fetches the new packages.
+- `./build.sh rootfs`, `kernel-modules`, `initrd` or `sealed-root` build up to one stage and stop. Inspect
+  it with `podman run --rm -it myos-rootfs ls /rootfs` (the initrd is at `/initrd-root`).
+
 ## Layout
 
 ```
