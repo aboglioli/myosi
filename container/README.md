@@ -38,6 +38,7 @@ config/
 | `rootfs` | `install-packages.sh`, `configure-rootfs.sh`, `snapshot-factory-etc.sh` | Installed root, configured, `/etc` moved to `/usr/share/factory/etc` |
 | `initrd` | `install-packages.sh`, `assemble-initrd.sh`, `copy-initrd-modules.sh`, `pack-initrd.sh` | `initrd.cpio.zst` |
 | `sealed-root` | `seal-root.sh` | `root.erofs`, `root.verity`, `root.hash` |
+| `kernel-modules` | `build-kernel-modules.sh`, `sign-kernel-modules.sh` (signing runs in `rootfs`) | Signed module RPMs |
 | `image` | `build-boot-chain.sh`, `build-uki.sh`, `build-disk-image.sh` | Signed boot files, `myos_<version>_x86-64.raw` |
 
 `./build.sh image` produces in `out/`: the disk image, the signed UKI (`.efi`), `boot.der` (the signing
@@ -62,6 +63,18 @@ firmware -> shim (Fedora, signed) -> systemd-boot (our key) -> UKI (our key)
 
 State lives in four btrfs subvolumes of the data partition: `/var`, `/home`, `/srv` and `/etc` (the overlay
 layers). A file nobody touched keeps following the image; a file this host changed lives in the upper layer.
+
+## Features
+
+The default build installs four package lists from `config/packages/`: `base`, `containers` (podman, Incus,
+distrobox), `virt` (QEMU/KVM, libvirt, swtpm) and `nvidia`.
+
+The NVIDIA driver uses the open kernel modules (Turing and newer GPUs). `config/kernel-modules/nvidia.sh`
+rebuilds the module from RPM Fusion's source for the exact kernel the root installs, and
+`scripts/sign-kernel-modules.sh` signs it with the boot key. Any other out-of-tree module (ZFS, ...) is one more
+recipe in `config/kernel-modules/`, built when its name is in `PACKAGE_LISTS`; see the README there. The kernel only loads signed modules
+(`module.sig_enforce=1`), so enrol `boot.der` on the host before the driver can load. Without a GPU nothing
+loads and nothing fails.
 
 ## Partitions
 
@@ -100,17 +113,19 @@ without one are created on first boot.
 | Add or remove a package | a list in `config/packages/`, or add a list and build with `PACKAGE_LISTS="base containers mylist"` |
 | Add a file, unit or setting to the OS | a file under `config/rootfs/` at its final path |
 | Change what the initrd does | `config/initrd/`; every `.service` and `.mount` unit there is enabled automatically |
+| Build an out-of-tree kernel module | a recipe in `config/kernel-modules/` plus a package list of the same name |
 | Add a kernel module to the initrd | `config/initrd-modules.txt` |
 | Change kernel arguments | `config/boot/cmdline.txt`, or `EXTRA_CMDLINE` for one build |
 | Resize the slots or data | `config/partitions/*.conf`, checked with `./plan-partitions.sh` |
 | Use another Fedora release | `FEDORA_RELEASE` in the `Containerfile` |
-| Add hardware firmware | build with `PACKAGE_LISTS="base containers firmware"` |
+| Add hardware firmware | build with `PACKAGE_LISTS="base containers virt nvidia firmware"` |
+| Leave a feature out | drop its list from `PACKAGE_LISTS`, for example `PACKAGE_LISTS="base containers"` skips VMs and NVIDIA |
 
 ## Before real hardware
 
 - `keys/data.key` is the bootstrap LUKS key and sits in the initrd on the unencrypted ESP. Add a passphrase
   or TPM2 keyslot with `systemd-cryptenroll`, then remove slot 0 with `cryptsetup luksKillSlot`.
-- With Secure Boot on, enrol the signing certificate: `mokutil --import /efi/keys/boot.der`.
+- Enrol the signing certificate even with Secure Boot off, or the NVIDIA module is refused: `mokutil --import /efi/keys/boot.der`.
 - SELinux is enforcing. Add `audit=1` to the command line to see denials.
 - Two myos disks attached at once can collide on the `esp` and `data` partition labels.
 - First boot takes the root password from the `passwd.hashed-password.root` credential, or prompts for it.
