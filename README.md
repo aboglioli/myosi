@@ -79,7 +79,7 @@ Slot sizes are pinned (`SizeMinBytes=SizeMaxBytes`) so systemd-repart's build an
 | `myosi_VERSION_ARCH_<VERITY_UUID>.verity.raw.zst` | Verity hash partition for sysupdate. UUID is the LAST 16 bytes of the root hash. Same `@u` mechanism. |
 | `myosi_VERSION_ARCH.verity-sig.raw.zst` | Verity signature partition |
 | `containers_VERSION_ARCH.raw` | Sysext: Podman, Distrobox, Compose, Skopeo, Incus + container-selinux baked into base policy. **Redundant today**: `mkosi.conf` also bakes the `containers` profile into the base; retained for the future sysext-only transition. |
-| `desktop_VERSION_ARCH.raw` | Sysext: Niri, audio, apps, and qutebrowser as the primary browser — its QtWebEngine links the system ffmpeg, so this sysext also carries RPM Fusion's full `ffmpeg` (see the codec stack section). Lists no font packages — the user installs fonts into `~/.local/share/fonts` (`myenv install-fonts`); only GTK's dependency fonts come along as a fallback. `pipewire-alsa` installs its ALSA routing into `/etc/alsa/conf.d`, which a sysext cannot deliver, so `/usr/etc/alsa/conf.d` (also on ALSA's search path) links to it instead; without that, ALSA clients such as `arecord` or Voxtype bypass PipeWire and fail to capture on `default`. |
+| `desktop_VERSION_ARCH.raw` | Sysext: Niri, audio and apps; browsers run as Flatpaks. Lists no font packages — the user installs fonts into `~/.local/share/fonts` (`myenv install-fonts`); only GTK's dependency fonts come along as a fallback. `pipewire-alsa` installs its ALSA routing into `/etc/alsa/conf.d`, which a sysext cannot deliver, so `/usr/etc/alsa/conf.d` (also on ALSA's search path) links to it instead; without that, ALSA clients such as `arecord` or Voxtype bypass PipeWire and fail to capture on `default`. |
 | `virt_VERSION_ARCH.raw` | Sysext: libvirt, qemu, vfio, virt-manager. **Redundant today**: `mkosi.conf` also bakes the `virt` profile into the base; retained for the future sysext-only transition. |
 | `nvidia_VERSION_ARCH.raw` | Sysext: NVIDIA `current` (595.x open kernel modules, Turing+ — RTX 16xx/20xx/30xx/40xx/50xx). All `nvidia*.ko` signed with `boot.key`. Ships `prime-run` for PRIME render offload on hybrid laptops. |
 | `nvidia-580xx_VERSION_ARCH.raw` | Sysext: NVIDIA `580xx` legacy proprietary modules (Maxwell / Pascal / Volta — GTX 9xx/10xx, Titan V). All `nvidia*.ko` signed with `boot.key`. Ships `prime-run` for PRIME render offload on hybrid laptops. |
@@ -1952,8 +1952,7 @@ sudo myosi extension-enable devel
 sudo reboot
 ```
 
-Two VM-specific judgements. **Skip `nvidia`** — there is no GPU to drive,
-and it is the sysext whose ffmpeg libraries shadow `desktop`'s. **`desktop`
+Two VM-specific judgements. **Skip `nvidia`** — there is no GPU to drive. **`desktop`
 merges cleanly but wants working GL** for niri, so it needs
 `-device virtio-vga-gl -display gtk,gl=on` and is better treated as its own
 experiment than as part of getting the VM up.
