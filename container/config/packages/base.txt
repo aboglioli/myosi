@@ -1,31 +1,40 @@
 # Core system. One package per line; text after # is ignored.
 
-# init, devices, networking, logging
+# init, devices, logging
 systemd
 systemd-udev
-systemd-networkd
 systemd-resolved
 systemd-container
 systemd-pam
 systemd-boot-unsigned
+systemd-ukify
 kernel
+kernel-modules-extra
 kmod
 dbus-broker
 polkit
 
-# boot chain (the signed shim is Fedora's; sd-boot and the UKI are signed at build time)
-shim-x64
+# boot chain: systemd-boot and the UKI are signed at build time with our own keys
 efibootmgr
-mokutil
 
-# storage and encryption
+# storage, encryption and integrity
 btrfs-progs
+btrfsmaintenance
+compsize
 cryptsetup
+veritysetup
 e2fsprogs
 dosfstools
+gdisk
 util-linux
 tpm2-tss
 tpm2-tools
+openssl
+smartmontools
+nvme-cli
+pciutils
+usbutils
+fwupd
 
 # mandatory access control
 selinux-policy-targeted
@@ -33,12 +42,25 @@ policycoreutils
 libselinux-utils
 container-selinux
 
-# access
+# accounts and access
+authselect
 openssh-server
 openssh-clients
 sudo
 shadow-utils
 passwd
+
+# networking: NetworkManager for wired, Wi-Fi and VPN; firewalld on top of nftables
+NetworkManager
+NetworkManager-wifi
+NetworkManager-tui
+firewalld
+wireless-regdb
+iw
+iproute
+iputils
+nftables
+curl
 
 # shell and base tools
 bash
@@ -49,23 +71,23 @@ sed
 gawk
 tar
 gzip
+bzip2
 xz
 zstd
+unzip
+rsync
 less
-nano
 procps-ng
 hostname
-iproute
-iputils
-curl
-which
 file
-git
-jq
+which
 glibc-langpack-en
-nftables
-zram-generator-defaults
 
-# kept so Homebrew (userland packages) has what its installer expects
-gcc
-make
+# the tools the myos command and the runtime scripts rely on
+git
+just
+neovim
+jq
+
+# memory
+zram-generator-defaults

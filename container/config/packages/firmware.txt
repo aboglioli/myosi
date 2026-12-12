@@ -1,4 +1,16 @@
-# Hardware firmware and CPU microcode. Large; enabled with FIRMWARE=yes.
+# Hardware firmware and CPU microcode. linux-firmware is the full set; the vendor packages
+# below split out the large blobs that laptops and workstations need.
 linux-firmware
 microcode_ctl
 amd-ucode-firmware
+amd-gpu-firmware
+intel-gpu-firmware
+nvidia-gpu-firmware
+iwlwifi-mvm-firmware
+iwlwifi-dvm-firmware
+iwlegacy-firmware
+atheros-firmware
+brcmfmac-firmware
+mt7xxx-firmware
+realtek-firmware
+cirrus-audio-firmware

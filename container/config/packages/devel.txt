@@ -1,0 +1,27 @@
+# Native build toolchain: compiler, build tools and the -devel packages that native crates and
+# autotools projects link against. Language runtimes are per project and come from mise.
+gcc
+gcc-c++
+binutils
+glibc-devel
+kernel-headers
+make
+cmake
+ninja-build
+autoconf
+automake
+libtool
+m4
+patch
+zlib-ng-compat-devel
+openssl-devel
+libzstd-devel
+lz4-devel
+libcurl-devel
+cyrus-sasl-devel
+sqlite-devel
+libffi-devel
+libuuid-devel
+libblkid-devel
+elfutils-libelf-devel
+systemd-devel

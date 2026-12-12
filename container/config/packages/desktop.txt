@@ -49,7 +49,7 @@ alsa-utils
 bluez
 blueman
 
-# network applet
+# network applet (NetworkManager is in the base list)
 network-manager-applet
 
 # codecs: RPM Fusion's full ffmpeg replaces Fedora's ffmpeg-free, which lacks H.264 and HEVC.
