@@ -19,6 +19,10 @@ set -euo pipefail
 
 cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 
+IMAGE_CONFIG=$PWD/config/image.conf
+# shellcheck source=scripts/lib/image-identity.sh
+source scripts/lib/image-identity.sh
+
 readonly OUTPUT_DIR=out
 readonly DISK=$OUTPUT_DIR/vm-disk.raw
 readonly FIRMWARE_VARIABLES=$OUTPUT_DIR/vm-firmware-variables.fd
@@ -26,7 +30,7 @@ readonly TPM_DIR=$OUTPUT_DIR/vm-tpm
 readonly FIRMWARE_DIR=/usr/share/edk2/ovmf
 
 newest_image() {
-    find "$OUTPUT_DIR" -name 'myosc_*.raw' -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2
+    find "$OUTPUT_DIR" -name "${IMAGE_NAME}_*.raw" -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2
 }
 
 prepare_disk() {
@@ -57,14 +61,14 @@ firmware_arguments() {
 
 main() {
     local root_password_hash
-    root_password_hash=$(openssl passwd -6 "${MYOSC_ROOT_PASSWORD:-myosc}")
+    root_password_hash=$(openssl passwd -6 "${MYOSC_ROOT_PASSWORD:-$IMAGE_NAME}")
     prepare_disk "${1:-}"
 
     start_tpm
     local -a firmware
     mapfile -t firmware < <(firmware_arguments | xargs -n1)
 
-    exec qemu-system-x86_64 \
+    exec "$(architecture_field qemu_system)" \
         "${firmware[@]}" -cpu host -m 4096 -smp 4 \
         -drive "if=pflash,format=raw,file=$FIRMWARE_VARIABLES" \
         -chardev "socket,id=tpm,path=$TPM_DIR/socket" -tpmdev emulator,id=tpm0,chardev=tpm \

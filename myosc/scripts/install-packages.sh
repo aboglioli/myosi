@@ -2,16 +2,17 @@
 # Installs the packages named in the given list files into a root directory with dnf5.
 #
 # Usage: install-packages.sh <root> <package-list>...
-# Environment: FEDORA_RELEASE, LOCAL_RPMS (optional directory of extra .rpm files to install too)
+# Environment: LOCAL_RPMS (optional directory of extra .rpm files to install too)
 
 set -euo pipefail
 
 LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
 
+# shellcheck source=lib/image-identity.sh
+source "$LIB_DIR/image-identity.sh"
 # shellcheck source=lib/entry-list.sh
 source "$LIB_DIR/entry-list.sh"
 
-readonly FEDORA_RELEASE=${FEDORA_RELEASE:?set FEDORA_RELEASE}
 readonly LOCAL_RPMS=${LOCAL_RPMS:-}
 readonly DNF_CACHE=/var/cache/libdnf5
 readonly UNUSED_KERNEL_INSTALL_HOOKS=(20-grub.install 50-dracut.install 51-dracut-rescue.install)

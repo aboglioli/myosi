@@ -5,10 +5,12 @@
 
 set -euo pipefail
 
-copy_overlay() {
-    local initrd_root=$1 overlay=$2
-    cp -a "$overlay/." "$initrd_root/"
-}
+LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
+
+# shellcheck source=lib/image-identity.sh
+source "$LIB_DIR/image-identity.sh"
+# shellcheck source=lib/overlay.sh
+source "$LIB_DIR/overlay.sh"
 
 copy_partition_definitions() {
     local initrd_root=$1 partitions=$2
@@ -19,7 +21,7 @@ copy_partition_definitions() {
 add_boot_entry_points() {
     local initrd_root=$1
     ln -sf usr/lib/systemd/systemd "$initrd_root/init"
-    printf 'NAME="myosc initrd"\nID=myosc\n' > "$initrd_root/etc/initrd-release"
+    printf 'NAME="%s initrd"\nID=%s\n' "$IMAGE_NAME" "$IMAGE_NAME" > "$initrd_root/etc/initrd-release"
     mkdir -p "$initrd_root/usr/share/myosc/keys"
 }
 
@@ -32,7 +34,7 @@ enable_overlay_units() {
 
 main() {
     local initrd_root=$1 overlay=$2 partitions=$3
-    copy_overlay "$initrd_root" "$overlay"
+    apply_overlay "$overlay" "$initrd_root" IMAGE_NAME
     copy_partition_definitions "$initrd_root" "$partitions"
     add_boot_entry_points "$initrd_root"
     enable_overlay_units "$initrd_root" "$overlay"

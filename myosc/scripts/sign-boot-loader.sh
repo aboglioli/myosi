@@ -10,6 +10,8 @@ set -euo pipefail
 
 LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
 
+# shellcheck source=lib/image-identity.sh
+source "$LIB_DIR/image-identity.sh"
 # shellcheck source=lib/signing-keys.sh
 source "$LIB_DIR/signing-keys.sh"
 
@@ -18,8 +20,8 @@ main() {
     require_signing_files "$BOOT_KEY" "$BOOT_CERT"
     mkdir -p "$root/usr/lib/myosc/boot"
     sbsign --key "$BOOT_KEY" --cert "$BOOT_CERT" \
-        --output "$root/usr/lib/myosc/boot/systemd-bootx64.efi" \
-        "$root/usr/lib/systemd/boot/efi/systemd-bootx64.efi"
+        --output "$root/usr/lib/myosc/boot/$(boot_loader_file)" \
+        "$root/usr/lib/systemd/boot/efi/$(boot_loader_file)"
 }
 
 main "$@"

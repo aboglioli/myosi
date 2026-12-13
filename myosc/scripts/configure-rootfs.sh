@@ -3,24 +3,24 @@
 # Run after the configuration overlay has been copied over the root.
 #
 # Usage: configure-rootfs.sh <root>
-# Environment: VERSION, FEDORA_RELEASE
+# Environment: VERSION
 
 set -euo pipefail
 
 LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
 
+# shellcheck source=lib/image-identity.sh
+source "$LIB_DIR/image-identity.sh"
 # shellcheck source=lib/kernel-version.sh
 source "$LIB_DIR/kernel-version.sh"
 
 readonly VERSION=${VERSION:?set VERSION}
-readonly FEDORA_RELEASE=${FEDORA_RELEASE:?set FEDORA_RELEASE}
 
 stamp_image_version() {
     local root=$1
-    sed -i "s/@VERSION@/$VERSION/g" "$root/usr/lib/os-release"
     mkdir -p "$root/usr/share/myosc"
     cat > "$root/usr/share/myosc/version" <<VERSION_FILE
-IMAGE_NAME=myosc
+IMAGE_NAME=$IMAGE_NAME
 IMAGE_VERSION=$VERSION
 FEDORA_RELEASE=$FEDORA_RELEASE
 KERNEL_VERSION=$(installed_kernel_version "$root")

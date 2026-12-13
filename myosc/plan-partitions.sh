@@ -10,12 +10,16 @@ set -euo pipefail
 
 cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 
+IMAGE_CONFIG=$PWD/config/image.conf
+# shellcheck source=scripts/lib/image-identity.sh
+source scripts/lib/image-identity.sh
+
 WORKDIR=$(mktemp -d)
 readonly WORKDIR
 trap 'rm -rf "$WORKDIR"' EXIT
 
 newest_image() {
-    find out -name 'myosc_*.raw' -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2
+    find out -name "${IMAGE_NAME}_*.raw" -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2
 }
 
 definitions_with_local_key() {

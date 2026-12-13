@@ -4,15 +4,15 @@ Verify=no
 
 [Source]
 Type=url-file
-Path=https://github.com/aboglioli/myosi/releases/latest/download/
-MatchPattern=myosc_@v_%a.efi
+Path={{RELEASE_URL}}
+MatchPattern={{IMAGE_NAME}}_@v_%a.efi
 
 [Target]
 Type=regular-file
 Path=/efi/EFI/Linux
-MatchPattern=myosc_@v_%a+@l-@d.efi \
-             myosc_@v_%a+@l.efi \
-             myosc_@v_%a.efi
+MatchPattern={{IMAGE_NAME}}_@v_%a+@l-@d.efi \
+             {{IMAGE_NAME}}_@v_%a+@l.efi \
+             {{IMAGE_NAME}}_@v_%a.efi
 Mode=0644
 TriesLeft=3
 TriesDone=0

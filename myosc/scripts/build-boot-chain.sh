@@ -11,19 +11,21 @@ set -euo pipefail
 
 LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
 
+# shellcheck source=lib/image-identity.sh
+source "$LIB_DIR/image-identity.sh"
 # shellcheck source=lib/signing-keys.sh
 source "$LIB_DIR/signing-keys.sh"
 readonly ENROLLED_DATABASES=(PK KEK db)
 
 install_boot_loader() {
     local root=$1 esp=$2
-    install -D -m 0644 "$root/usr/lib/myosc/boot/systemd-bootx64.efi" "$esp/EFI/BOOT/BOOTX64.EFI"
-    install -D -m 0644 "$root/usr/lib/myosc/boot/systemd-bootx64.efi" "$esp/EFI/systemd/systemd-bootx64.efi"
+    install -D -m 0644 "$root/usr/lib/myosc/boot/$(boot_loader_file)" "$esp/EFI/BOOT/$(architecture_field efi_removable)"
+    install -D -m 0644 "$root/usr/lib/myosc/boot/$(boot_loader_file)" "$esp/EFI/systemd/$(boot_loader_file)"
 }
 
 write_enrollment_keys() {
     local esp=$1 database guid keys_dir=$1/loader/keys/auto
-    guid=$(uuidgen --sha1 --namespace @dns --name "myosc-secure-boot")
+    guid=$(uuidgen --sha1 --namespace @dns --name "$IMAGE_NAME-secure-boot")
     mkdir -p "$keys_dir"
     for database in "${ENROLLED_DATABASES[@]}"; do
         cert-to-efi-sig-list -g "$guid" "$BOOT_CERT" "$keys_dir/$database.esl"

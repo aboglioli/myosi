@@ -4,8 +4,8 @@ Verify=no
 
 [Source]
 Type=url-file
-Path=https://github.com/aboglioli/myosi/releases/latest/download/
-MatchPattern=myosc_@v_%a.verity-sig.raw.zst
+Path={{RELEASE_URL}}
+MatchPattern={{IMAGE_NAME}}_@v_%a.verity-sig.raw.zst
 
 [Target]
 Type=partition

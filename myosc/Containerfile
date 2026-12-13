@@ -14,8 +14,7 @@
 # Build it with ./build.sh. Scripts that need secrets read them from /run/secrets,
 # where `RUN --mount=type=secret` puts them for that one step.
 
-ARG FEDORA_RELEASE=45
-ARG PACKAGE_LISTS="base firmware laptop devel containers virt nvidia desktop"
+ARG FEDORA_RELEASE
 
 
 FROM registry.fedoraproject.org/fedora:${FEDORA_RELEASE} AS toolbox
@@ -26,6 +25,7 @@ RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
         dosfstools mtools \
         openssl cpio zstd kmod gawk findutils glib2-devel efitools
 COPY config/repos/ /etc/yum.repos.d/
+COPY config/image.conf /config/image.conf
 COPY scripts/lib/ /scripts/lib/
 
 
@@ -39,10 +39,9 @@ RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
 
 
 FROM toolbox AS rootfs
-ARG FEDORA_RELEASE
 ARG VERSION=dev
 ARG PACKAGE_LISTS
-ENV FEDORA_RELEASE=${FEDORA_RELEASE} VERSION=${VERSION} LOCAL_RPMS=/kernel-modules/rpms
+ENV VERSION=${VERSION} LOCAL_RPMS=/kernel-modules/rpms
 
 COPY scripts/install-packages.sh /scripts/
 COPY config/packages /config/packages
@@ -57,7 +56,9 @@ COPY scripts/sign-kernel-modules.sh /scripts/
 RUN --mount=type=secret,id=boot.key --mount=type=secret,id=boot.crt \
     /scripts/sign-kernel-modules.sh /rootfs /kernel-modules
 
-COPY config/rootfs/ /rootfs/
+COPY scripts/apply-overlay.sh /scripts/
+COPY config/rootfs /config/rootfs
+RUN /scripts/apply-overlay.sh /config/rootfs /rootfs
 COPY config/partitions/*.conf /rootfs/usr/lib/repart.d/
 RUN --mount=type=secret,id=data.key \
     install -D -m 0600 /run/secrets/data.key /rootfs/usr/share/myosc/keys/data.key
@@ -72,10 +73,9 @@ RUN /scripts/configure-rootfs.sh /rootfs \
 
 
 FROM toolbox AS initrd
-ARG FEDORA_RELEASE
 ARG SOURCE_DATE_EPOCH=0
 ARG BUILD_MODE=release
-ENV FEDORA_RELEASE=${FEDORA_RELEASE} SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} BUILD_MODE=${BUILD_MODE}
+ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} BUILD_MODE=${BUILD_MODE}
 
 COPY scripts/install-packages.sh /scripts/
 COPY config/packages/initrd.txt /config/packages/initrd.txt
@@ -115,7 +115,7 @@ FROM toolbox AS image
 ARG VERSION=dev
 ARG SOURCE_DATE_EPOCH=0
 ARG EXTRA_CMDLINE=
-ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} EXTRA_CMDLINE=${EXTRA_CMDLINE}
+ENV VERSION=${VERSION} SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} EXTRA_CMDLINE=${EXTRA_CMDLINE}
 
 COPY scripts/ /scripts/
 COPY config/boot /config/boot
@@ -133,9 +133,9 @@ RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \
 RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \
     --mount=type=secret,id=boot.key --mount=type=secret,id=boot.crt --mount=type=secret,id=pcr.key \
     /scripts/build-uki.sh /rootfs /initrd.cpio.zst /microcode.cpio /sealed-root/root.hash /sealed-root/root.p7s \
-        /config/boot/cmdline.txt /esp/EFI/Linux/myosc_${VERSION}_x86-64.efi
+        /config/boot/cmdline.txt /esp
 
-RUN /scripts/build-disk-image.sh /esp /sealed-root /config/partitions /out/myosc_${VERSION}_x86-64.raw
+RUN /scripts/build-disk-image.sh /esp /sealed-root /config/partitions /out
 
 
 FROM scratch AS artifacts
