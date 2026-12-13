@@ -2,18 +2,20 @@
 # signed UKI that points at them is written last. systemd-boot counts boot attempts on the new UKI and
 # falls back to the previous one if the new system never reports a healthy boot.
 
+sysupdate := "/usr/lib/systemd/systemd-sysupdate"
+
 [group('update')]
 update *args: _root
-    systemd-sysupdate --verify=no {{args}} update
+    {{sysupdate}} --verify=no {{args}} update
     @echo "Reboot to run the new version. Check it with 'myosc status'."
 
 [group('update')]
 check-update:
-    systemd-sysupdate --verify=no check-new
+    {{sysupdate}} --verify=no check-new
 
 [group('update')]
 versions:
-    systemd-sysupdate --verify=no list
+    {{sysupdate}} --verify=no list
 
 [group('update')]
 status:
@@ -32,7 +34,7 @@ rollback: _root
 
 [group('update')]
 vacuum: _root
-    systemd-sysupdate --verify=no vacuum
+    {{sysupdate}} --verify=no vacuum
 
 [private]
 _root:
