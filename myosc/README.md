@@ -14,6 +14,9 @@ EXTRA_CMDLINE="console=ttyS0" ./build.sh image   # build everything into out/
 ./plan-partitions.sh 128G                        # preview how first boot partitions a 128G disk
 ```
 
+`just` wraps the same steps (`just build`, `just vm fresh`, `just stage rootfs`, `just plan 128G`). `just check`
+needs no build: it lints every script, validates the feature directories and runs the tests in `tests/`.
+
 ## Build modes and faster iteration
 
 `BUILD_MODE=release` (the default) compresses the root with erofs zstd level 19 and the initrd with zstd
