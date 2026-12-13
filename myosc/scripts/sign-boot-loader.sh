@@ -8,11 +8,14 @@
 
 set -euo pipefail
 
-readonly BOOT_KEY=${BOOT_KEY:-/run/secrets/boot.key}
-readonly BOOT_CERT=${BOOT_CERT:-/run/secrets/boot.crt}
+LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
+
+# shellcheck source=lib/signing-keys.sh
+source "$LIB_DIR/signing-keys.sh"
 
 main() {
     local root=$1
+    require_signing_files "$BOOT_KEY" "$BOOT_CERT"
     mkdir -p "$root/usr/lib/myosc/boot"
     sbsign --key "$BOOT_KEY" --cert "$BOOT_CERT" \
         --output "$root/usr/lib/myosc/boot/systemd-bootx64.efi" \

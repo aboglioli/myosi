@@ -6,14 +6,15 @@
 
 set -euo pipefail
 
+LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
+
+# shellcheck source=lib/entry-list.sh
+source "$LIB_DIR/entry-list.sh"
+
 readonly FEDORA_RELEASE=${FEDORA_RELEASE:?set FEDORA_RELEASE}
 readonly LOCAL_RPMS=${LOCAL_RPMS:-}
 readonly DNF_CACHE=/var/cache/libdnf5
 readonly UNUSED_KERNEL_INSTALL_HOOKS=(20-grub.install 50-dracut.install 51-dracut-rescue.install)
-
-package_names() {
-    sed -e 's/#.*//' "$@" | tr -s ' \t\n' '\n' | sed '/^$/d' | sort -u
-}
 
 mask_unused_kernel_install_hooks() {
     local root=$1 hook
@@ -46,7 +47,7 @@ main() {
     local root=$1
     shift
     local packages
-    mapfile -t packages < <(package_names "$@"; local_rpm_files)
+    mapfile -t packages < <(list_entries "$@"; local_rpm_files)
 
     echo "Installing ${#packages[@]} packages into $root"
     mask_unused_kernel_install_hooks "$root"

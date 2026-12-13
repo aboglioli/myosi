@@ -10,9 +10,12 @@
 
 set -euo pipefail
 
-readonly BOOT_KEY=${BOOT_KEY:-/run/secrets/boot.key}
-readonly BOOT_CERT=${BOOT_CERT:-/run/secrets/boot.crt}
-readonly PCR_KEY=${PCR_KEY:-/run/secrets/pcr.key}
+LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
+
+# shellcheck source=lib/signing-keys.sh
+source "$LIB_DIR/signing-keys.sh"
+# shellcheck source=lib/kernel-version.sh
+source "$LIB_DIR/kernel-version.sh"
 readonly EXTRA_CMDLINE=${EXTRA_CMDLINE:-}
 
 command_line() {
@@ -32,7 +35,8 @@ build_signature_initrd() {
 main() {
     local root=$1 initrd=$2 microcode=$3 root_hash_file=$4 root_signature=$5 cmdline_file=$6 output=$7
     local kver efi_dir pcr_public_key signature_initrd
-    kver=$("$(dirname "$0")/print-kernel-version.sh" "$root")
+    require_signing_files "$BOOT_KEY" "$BOOT_CERT" "$PCR_KEY"
+    kver=$(installed_kernel_version "$root")
     efi_dir=$root/usr/lib/systemd/boot/efi
     pcr_public_key=$(mktemp)
     openssl pkey -in "$PCR_KEY" -pubout -out "$pcr_public_key"

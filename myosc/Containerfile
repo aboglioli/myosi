@@ -26,6 +26,7 @@ RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
         dosfstools mtools \
         openssl cpio zstd kmod gawk findutils glib2-devel efitools
 COPY config/repos/ /etc/yum.repos.d/
+COPY scripts/lib/ /scripts/lib/
 
 
 FROM toolbox AS kernel-modules
@@ -65,7 +66,7 @@ COPY scripts/sign-boot-loader.sh /scripts/
 RUN --mount=type=secret,id=boot.key --mount=type=secret,id=boot.crt \
     /scripts/sign-boot-loader.sh /rootfs
 
-COPY scripts/print-kernel-version.sh scripts/configure-rootfs.sh scripts/snapshot-factory-etc.sh /scripts/
+COPY scripts/configure-rootfs.sh scripts/snapshot-factory-etc.sh /scripts/
 RUN /scripts/configure-rootfs.sh /rootfs \
     && /scripts/snapshot-factory-etc.sh /rootfs
 
@@ -86,7 +87,7 @@ COPY config/initrd /config/initrd
 COPY config/partitions/*.conf /config/partitions/
 RUN /scripts/assemble-initrd.sh /initrd-root /config/initrd /config/partitions
 
-COPY scripts/print-kernel-version.sh scripts/copy-initrd-modules.sh /scripts/
+COPY scripts/copy-initrd-modules.sh /scripts/
 COPY config/initrd-modules.txt /config/initrd-modules.txt
 RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/kernel-root \
     /scripts/copy-initrd-modules.sh /initrd-root /kernel-root /config/initrd-modules.txt

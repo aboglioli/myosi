@@ -9,8 +9,10 @@
 
 set -euo pipefail
 
-readonly BOOT_KEY=${BOOT_KEY:-/run/secrets/boot.key}
-readonly BOOT_CERT=${BOOT_CERT:-/run/secrets/boot.crt}
+LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
+
+# shellcheck source=lib/signing-keys.sh
+source "$LIB_DIR/signing-keys.sh"
 readonly ENROLLED_DATABASES=(PK KEK db)
 
 install_boot_loader() {
@@ -39,6 +41,7 @@ publish_certificate() {
 
 main() {
     local root=$1 esp=$2 loader_conf=$3
+    require_signing_files "$BOOT_KEY" "$BOOT_CERT"
     install_boot_loader "$root" "$esp"
     install -D -m 0644 "$loader_conf" "$esp/loader/loader.conf"
     write_enrollment_keys "$esp"

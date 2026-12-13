@@ -7,12 +7,12 @@
 
 set -euo pipefail
 
-readonly ARCH=x86-64
+LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
 
-uuid_from_hex() {
-    local hex=$1
-    echo "${hex:0:8}-${hex:8:4}-${hex:12:4}-${hex:16:4}-${hex:20:12}"
-}
+# shellcheck source=lib/partition-uuid.sh
+source "$LIB_DIR/partition-uuid.sh"
+
+readonly ARCH=x86-64
 
 compress() {
     zstd --quiet --force -19 --threads=0 -o "$2" "$1"
@@ -21,8 +21,8 @@ compress() {
 main() {
     local artifacts=$1 release=$2 version=$3 root_hash root_uuid verity_uuid
     root_hash=$(tr -d '\n' < "$artifacts/root.hash")
-    root_uuid=$(uuid_from_hex "${root_hash:0:32}")
-    verity_uuid=$(uuid_from_hex "${root_hash:32:32}")
+    root_uuid=$(root_partition_uuid "$root_hash")
+    verity_uuid=$(verity_partition_uuid "$root_hash")
 
     mkdir -p "$release"
     compress "$artifacts/root.erofs" "$release/myosc_${version}_${ARCH}_${root_uuid}.root.raw.zst"

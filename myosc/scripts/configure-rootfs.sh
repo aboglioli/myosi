@@ -7,12 +7,13 @@
 
 set -euo pipefail
 
+LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
+
+# shellcheck source=lib/kernel-version.sh
+source "$LIB_DIR/kernel-version.sh"
+
 readonly VERSION=${VERSION:?set VERSION}
 readonly FEDORA_RELEASE=${FEDORA_RELEASE:?set FEDORA_RELEASE}
-
-kernel_version() {
-    "$(dirname "$0")/print-kernel-version.sh" "$1"
-}
 
 stamp_image_version() {
     local root=$1
@@ -22,7 +23,7 @@ stamp_image_version() {
 IMAGE_NAME=myosc
 IMAGE_VERSION=$VERSION
 FEDORA_RELEASE=$FEDORA_RELEASE
-KERNEL_VERSION=$(kernel_version "$root")
+KERNEL_VERSION=$(installed_kernel_version "$root")
 VERSION_FILE
 }
 
@@ -56,7 +57,7 @@ compile_glib_schemas() {
 
 rebuild_module_index() {
     local root=$1 kver
-    kver=$(kernel_version "$root")
+    kver=$(installed_kernel_version "$root")
     depmod --basedir="$root" "$kver"
     test -s "$root/usr/lib/modules/$kver/vmlinuz"
 }

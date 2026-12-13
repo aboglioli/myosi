@@ -8,8 +8,10 @@
 
 set -euo pipefail
 
-readonly BOOT_KEY=${BOOT_KEY:-/run/secrets/boot.key}
-readonly BOOT_CERT=${BOOT_CERT:-/run/secrets/boot.crt}
+LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
+
+# shellcheck source=lib/signing-keys.sh
+source "$LIB_DIR/signing-keys.sh"
 
 sign() {
     local sign_file=$1 module=$2
@@ -50,6 +52,7 @@ modules_shipped_by() {
 
 main() {
     local root=$1 build_output=$2 path count=0
+    require_signing_files "$BOOT_KEY" "$BOOT_CERT"
     [ -x "$build_output/sign-file" ] || { echo "No out-of-tree modules to sign"; return; }
 
     while IFS= read -r path; do

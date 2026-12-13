@@ -7,18 +7,14 @@
 
 set -euo pipefail
 
+LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
+
+# shellcheck source=lib/build-profile.sh
+source "$LIB_DIR/build-profile.sh"
+
 readonly VERSION=${VERSION:?set VERSION}
 readonly SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:?set SOURCE_DATE_EPOCH}
-readonly BUILD_MODE=${BUILD_MODE:-release}
 readonly FILE_CONTEXTS=usr/share/factory/etc/selinux/targeted/contexts/files/file_contexts
-
-erofs_compression() {
-    case $BUILD_MODE in
-        release) echo "-zzstd,level=19" ;;
-        dev) echo "-zzstd,level=1" ;;
-        *) echo "Unknown BUILD_MODE '$BUILD_MODE' (release or dev)" >&2; return 1 ;;
-    esac
-}
 
 build_erofs() {
     local root=$1 output=$2

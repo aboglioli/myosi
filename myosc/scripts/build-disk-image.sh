@@ -8,9 +8,10 @@
 
 set -euo pipefail
 
-uuid_from_hex() {
-    sed -E 's/(.{8})(.{4})(.{4})(.{4})(.{12})/\1-\2-\3-\4-\5/' <<< "$1"
-}
+LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
+
+# shellcheck source=lib/partition-uuid.sh
+source "$LIB_DIR/partition-uuid.sh"
 
 render_definitions() {
     local partitions=$1 root_uuid=$2 verity_uuid=$3 output=$4 extras name
@@ -28,8 +29,8 @@ main() {
     local esp=$1 sealed_root=$2 partitions=$3 output=$4
     local root_hash root_uuid verity_uuid workdir
     root_hash=$(cat "$sealed_root/root.hash")
-    root_uuid=$(uuid_from_hex "${root_hash:0:32}")
-    verity_uuid=$(uuid_from_hex "${root_hash:32:32}")
+    root_uuid=$(root_partition_uuid "$root_hash")
+    verity_uuid=$(verity_partition_uuid "$root_hash")
 
     workdir=$(mktemp -d)
     mkdir -p "$workdir/root/blocks"

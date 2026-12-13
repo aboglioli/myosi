@@ -8,9 +8,10 @@
 
 set -euo pipefail
 
-expectations() {
-    sed -e 's/#.*//' "$1" | tr -s ' \t\n' '\n' | sed '/^$/d'
-}
+LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
+
+# shellcheck source=lib/entry-list.sh
+source "$LIB_DIR/entry-list.sh"
 
 main() {
     local root=$1 packages_dir=$2 list expectation failed=0
@@ -26,7 +27,7 @@ main() {
                 rpm --root "$root" --query "$expectation" > /dev/null 2>&1 \
                     || { echo "$list: $expectation must be installed" >&2; failed=1; }
             fi
-        done < <(expectations "$packages_dir/$list.verify")
+        done < <(list_entries "$packages_dir/$list.verify")
     done
     return "$failed"
 }

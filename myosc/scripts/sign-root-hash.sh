@@ -10,8 +10,10 @@
 
 set -euo pipefail
 
-readonly BOOT_KEY=${BOOT_KEY:-/run/secrets/boot.key}
-readonly BOOT_CERT=${BOOT_CERT:-/run/secrets/boot.crt}
+LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
+
+# shellcheck source=lib/signing-keys.sh
+source "$LIB_DIR/signing-keys.sh"
 readonly PARTITION_BYTES=16384
 
 certificate_fingerprint() {
@@ -21,6 +23,7 @@ certificate_fingerprint() {
 main() {
     local root_hash_file=$1 output=$2 root_hash signature
     local der=${output%.verity-sig}.p7s
+    require_signing_files "$BOOT_KEY" "$BOOT_CERT"
     root_hash=$(tr -d '\n' < "$root_hash_file")
     printf '%s' "$root_hash" \
         | openssl smime -sign -nocerts -noattr -binary -inkey "$BOOT_KEY" -signer "$BOOT_CERT" -outform der \

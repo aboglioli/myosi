@@ -6,9 +6,12 @@
 
 set -euo pipefail
 
-module_names() {
-    sed -e 's/#.*//' "$1" | tr -s ' \t\n' '\n' | sed '/^$/d'
-}
+LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
+
+# shellcheck source=lib/entry-list.sh
+source "$LIB_DIR/entry-list.sh"
+# shellcheck source=lib/kernel-version.sh
+source "$LIB_DIR/kernel-version.sh"
 
 module_files_with_dependencies() {
     local kernel_root=$1 kver=$2 module
@@ -20,12 +23,12 @@ module_files_with_dependencies() {
 main() {
     local initrd_root=$1 kernel_root=$2 module_list=$3
     local kver modules_dir file
-    kver=$("$(dirname "$0")/print-kernel-version.sh" "$kernel_root")
+    kver=$(installed_kernel_version "$kernel_root")
     modules_dir="$kernel_root/lib/modules/$kver"
 
     while read -r file; do
         install -D -m 0644 "$file" "$initrd_root/usr/lib/modules/$kver/${file#"$modules_dir/"}"
-    done < <(module_names "$module_list" | module_files_with_dependencies "$kernel_root" "$kver")
+    done < <(list_entries "$module_list" | module_files_with_dependencies "$kernel_root" "$kver")
 
     cp "$modules_dir"/modules.{builtin,builtin.modinfo,order} "$initrd_root/usr/lib/modules/$kver/"
     depmod --basedir="$initrd_root" "$kver"
