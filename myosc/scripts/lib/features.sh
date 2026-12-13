@@ -16,12 +16,10 @@ FEATURES_DIR=${FEATURES_DIR:-/config/features}
 # selected_features <feature>...: base first, then the given features, each once, each checked to exist.
 selected_features() {
     local feature
-    echo base
     for feature in "$@"; do
-        [ "$feature" = base ] && continue
         [ -d "$FEATURES_DIR/$feature" ] || die "Unknown feature '$feature' (see $FEATURES_DIR)" || return 1
-        echo "$feature"
-    done | awk '!seen[$0]++'
+    done
+    printf '%s\n' base "$@" | awk '!seen[$0]++'
 }
 
 # feature_files <name> <feature>...: the paths of <name> that the selected features provide.

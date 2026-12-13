@@ -16,7 +16,9 @@ build_profile_value() {
 }
 
 erofs_compression() {
-    echo "-zzstd,level=$(build_profile_value 19 1)"
+    local level
+    level=$(build_profile_value 19 1) || return 1
+    echo "-zzstd,level=$level"
 }
 
 initrd_zstd_level() {
