@@ -8,7 +8,7 @@ IMAGE_CONFIG=${IMAGE_CONFIG:-/config/image.conf}
 # shellcheck source=/dev/null
 source "$IMAGE_CONFIG"
 # shellcheck disable=SC2034
-readonly IMAGE_NAME IMAGE_ARCH FEDORA_RELEASE RELEASE_URL DEFAULT_PACKAGE_LISTS
+readonly IMAGE_NAME IMAGE_ARCH FEDORA_RELEASE RELEASE_URL DEFAULT_FEATURES
 
 # Fields per architecture: EFI file suffix, boot-menu file name, qemu system, firmware variables file.
 architecture_field() {

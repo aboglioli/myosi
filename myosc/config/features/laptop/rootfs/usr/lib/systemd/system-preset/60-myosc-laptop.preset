@@ -1,0 +1,2 @@
+enable power-profiles-daemon.service
+enable myosc-power-tune.service

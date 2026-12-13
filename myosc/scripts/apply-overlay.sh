@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Copies the root configuration overlay onto an installed root, filling in the image identity.
+# Copies configuration overlays onto an installed root, in order, filling in the image identity.
 #
-# Usage: apply-overlay.sh <overlay> <root>
+# Usage: apply-overlay.sh <root> <overlay>...
 # Environment: VERSION
 
 set -euo pipefail
@@ -16,7 +16,11 @@ source "$LIB_DIR/overlay.sh"
 readonly VERSION=${VERSION:?set VERSION}
 
 main() {
-    apply_overlay "$1" "$2" IMAGE_NAME IMAGE_ARCH RELEASE_URL FEDORA_RELEASE VERSION
+    local root=$1 overlay
+    shift
+    for overlay in "$@"; do
+        apply_overlay "$overlay" "$root" IMAGE_NAME IMAGE_ARCH RELEASE_URL FEDORA_RELEASE VERSION
+    done
 }
 
 main "$@"

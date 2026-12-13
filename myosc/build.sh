@@ -11,7 +11,7 @@
 # Environment (all optional):
 #   MYOSC_VERSION        image version, default: today's date plus .01
 #   SOURCE_DATE_EPOCH   timestamp baked into the artifacts, default: time of the last commit
-#   PACKAGE_LISTS       package lists from config/packages to install, default: DEFAULT_PACKAGE_LISTS in config/image.conf
+#   FEATURES            features from config/features to include besides base, default: DEFAULT_FEATURES in config/image.conf
 #   BUILD_MODE          release (default): best compression; dev: fast to build, larger artifacts
 #   EXTRA_CMDLINE       kernel arguments appended to the UKI command line, e.g. "console=ttyS0"
 
@@ -27,7 +27,7 @@ readonly KEYS_DIR=keys
 readonly OUTPUT_DIR=out
 readonly VERSION=${MYOSC_VERSION:-$(date -u +%Y.%m.%d).01}
 readonly SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date -u +%s)}
-readonly PACKAGE_LISTS=${PACKAGE_LISTS:-$DEFAULT_PACKAGE_LISTS}
+readonly FEATURES=${FEATURES:-$DEFAULT_FEATURES}
 readonly EXTRA_CMDLINE=${EXTRA_CMDLINE:-}
 readonly BUILD_MODE=${BUILD_MODE:-release}
 
@@ -70,7 +70,7 @@ podman_build() {
         --build-arg "FEDORA_RELEASE=$FEDORA_RELEASE" \
         --build-arg "VERSION=$VERSION" \
         --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
-        --build-arg "PACKAGE_LISTS=$PACKAGE_LISTS" \
+        --build-arg "FEATURES=$FEATURES" \
         --build-arg "EXTRA_CMDLINE=$EXTRA_CMDLINE" \
         --build-arg "BUILD_MODE=$BUILD_MODE" \
         --secret "id=data.key,src=$KEYS_DIR/data.key" \

@@ -4,7 +4,7 @@
 # The image also carries a signed TPM policy for the kernel, so a TPM-sealed disk key keeps unlocking
 # after every update that is signed with the same key.
 #
-# Usage: build-uki.sh <root> <initrd> <microcode> <root-hash-file> <root-signature> <cmdline-file> <esp-dir>
+# Usage: build-uki.sh <root> <initrd> <microcode> <root-hash-file> <root-signature> <esp-dir> <cmdline-file>...
 # Environment: BOOT_KEY, BOOT_CERT (default: /run/secrets/boot.key, /run/secrets/boot.crt),
 #              PCR_KEY (default: /run/secrets/pcr.key), EXTRA_CMDLINE (optional, appended last)
 
@@ -16,15 +16,18 @@ LIB_DIR=$(dirname "${BASH_SOURCE[0]}")/lib
 source "$LIB_DIR/image-identity.sh"
 # shellcheck source=lib/signing-keys.sh
 source "$LIB_DIR/signing-keys.sh"
+# shellcheck source=lib/entry-list.sh
+source "$LIB_DIR/entry-list.sh"
 # shellcheck source=lib/kernel-version.sh
 source "$LIB_DIR/kernel-version.sh"
 readonly VERSION=${VERSION:?set VERSION}
 readonly EXTRA_CMDLINE=${EXTRA_CMDLINE:-}
 
 command_line() {
-    local cmdline_file=$1 root_hash_file=$2
+    local root_hash_file=$1
+    shift
     printf '%s roothash=%s %s' \
-        "$(grep -v '^#' "$cmdline_file" | tr '\n' ' ')" "$(cat "$root_hash_file")" "$EXTRA_CMDLINE"
+        "$(list_entries "$@" | tr '\n' ' ')" "$(cat "$root_hash_file")" "$EXTRA_CMDLINE"
 }
 
 build_signature_initrd() {
@@ -36,7 +39,8 @@ build_signature_initrd() {
 }
 
 main() {
-    local root=$1 initrd=$2 microcode=$3 root_hash_file=$4 root_signature=$5 cmdline_file=$6 esp=$7
+    local root=$1 initrd=$2 microcode=$3 root_hash_file=$4 root_signature=$5 esp=$6
+    shift 6
     local kver efi_dir pcr_public_key signature_initrd output
     require_signing_files "$BOOT_KEY" "$BOOT_CERT" "$PCR_KEY"
     kver=$(installed_kernel_version "$root")
@@ -53,7 +57,7 @@ main() {
         --microcode="$microcode" \
         --initrd="$initrd" \
         --initrd="$signature_initrd" \
-        --cmdline="$(command_line "$cmdline_file" "$root_hash_file")" \
+        --cmdline="$(command_line "$root_hash_file" "$@")" \
         --os-release="@$root/usr/lib/os-release" \
         --uname="$kver" \
         --stub="$efi_dir/$(uki_stub_file)" \

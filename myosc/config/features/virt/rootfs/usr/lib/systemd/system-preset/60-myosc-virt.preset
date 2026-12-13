@@ -1,0 +1,8 @@
+enable virtqemud.socket
+enable virtqemud-ro.socket
+enable virtqemud-admin.socket
+enable virtstoraged.socket
+enable virtnetworkd.socket
+enable virtnodedevd.socket
+enable virtinterfaced.socket
+enable virtnwfilterd.socket

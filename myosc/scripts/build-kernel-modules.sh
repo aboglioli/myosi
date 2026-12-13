@@ -1,23 +1,16 @@
 #!/usr/bin/env bash
-# Builds the out-of-tree kernel modules selected by PACKAGE_LISTS, for the kernel the root will install.
-# A module is selected when config/kernel-modules/<name>.sh exists and <name> is in PACKAGE_LISTS.
-# See config/kernel-modules/README.md for how to add one.
+# Builds the out-of-tree kernel modules of the selected features, for the kernel the root will install.
+# Each feature that ships a kernel-module.sh recipe is built; see config/features/README.md.
 #
-# Usage: build-kernel-modules.sh <recipes-dir> <output-dir>
-# Environment: PACKAGE_LISTS
+# Usage: build-kernel-modules.sh <output-dir> <recipe>...
 # Output: <output-dir>/rpms/*.rpm and <output-dir>/sign-file (the kernel's module signing tool)
 
 set -euo pipefail
 
-readonly PACKAGE_LISTS=${PACKAGE_LISTS:-}
 readonly WORKDIR=/var/tmp/kernel-modules
 
-selected_recipes() {
-    local recipes=$1 recipe
-    for recipe in "$recipes"/*.sh; do
-        [[ " $PACKAGE_LISTS " == *" $(basename "$recipe" .sh) "* ]] && echo "$recipe"
-    done
-    return 0
+feature_of() {
+    basename "$(dirname "$1")"
 }
 
 newest_kernel_version() {
@@ -37,23 +30,22 @@ build_recipe() {
         # shellcheck source=/dev/null
         source "$recipe"
         install_toolchain "$kernel_version" "${BUILD_PACKAGES[@]}"
-        build_module "$kernel_version" "$WORKDIR/$(basename "$recipe" .sh)" "$rpm_output"
+        build_module "$kernel_version" "$WORKDIR/$(feature_of "$recipe")" "$rpm_output"
     )
 }
 
 main() {
-    local recipes=$1 output=$2 kernel_version recipe
-    local -a selected
+    local output=$1 kernel_version recipe
+    shift
     mkdir -p "$output/rpms"
-    mapfile -t selected < <(selected_recipes "$recipes")
-    if [ "${#selected[@]}" -eq 0 ]; then
+    if [ "$#" -eq 0 ]; then
         echo "No kernel module recipe selected"
         return
     fi
 
     kernel_version=$(newest_kernel_version)
-    for recipe in "${selected[@]}"; do
-        echo "Building $(basename "$recipe" .sh) for kernel $kernel_version"
+    for recipe in "$@"; do
+        echo "Building $(feature_of "$recipe") for kernel $kernel_version"
         build_recipe "$recipe" "$kernel_version" "$output/rpms"
     done
     cp "/usr/src/kernels/$kernel_version/scripts/sign-file" "$output/sign-file"

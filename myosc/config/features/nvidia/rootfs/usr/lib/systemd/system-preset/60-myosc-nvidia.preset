@@ -1,0 +1,4 @@
+enable nvidia-cdi-refresh.path
+enable nvidia-suspend.service
+enable nvidia-resume.service
+enable nvidia-hibernate.service

@@ -29,36 +29,42 @@ COPY config/image.conf /config/image.conf
 COPY scripts/lib/ /scripts/lib/
 
 
+FROM toolbox AS feature-definitions
+COPY config/features /config/features
+RUN cd /config/features \
+    && find . \( -name 'packages.*' -o -name kernel-module.sh \) -print0 \
+        | cpio --null --pass-through --make-directories /definitions
+
+
 FROM toolbox AS kernel-modules
-ARG PACKAGE_LISTS
-ENV PACKAGE_LISTS=${PACKAGE_LISTS}
-COPY scripts/build-kernel-modules.sh /scripts/
-COPY config/kernel-modules /config/kernel-modules
+ARG FEATURES
+COPY scripts/build-kernel-modules.sh scripts/feature-files.sh /scripts/
+COPY --from=feature-definitions /definitions /config/features
 RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
-    /scripts/build-kernel-modules.sh /config/kernel-modules /out
+    /scripts/build-kernel-modules.sh /out $(/scripts/feature-files.sh kernel-module.sh ${FEATURES})
 
 
 FROM toolbox AS rootfs
 ARG VERSION=dev
-ARG PACKAGE_LISTS
+ARG FEATURES
 ENV VERSION=${VERSION} LOCAL_RPMS=/kernel-modules/rpms
 
-COPY scripts/install-packages.sh /scripts/
-COPY config/packages /config/packages
+COPY scripts/install-packages.sh scripts/feature-files.sh /scripts/
+COPY --from=feature-definitions /definitions /config/features
 COPY --from=kernel-modules /out/ /kernel-modules/
 RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
-    /scripts/install-packages.sh /rootfs $(printf '/config/packages/%s.txt ' ${PACKAGE_LISTS})
+    /scripts/install-packages.sh /rootfs $(/scripts/feature-files.sh packages.txt ${FEATURES})
 
 COPY scripts/verify-packages.sh /scripts/
-RUN /scripts/verify-packages.sh /rootfs /config/packages ${PACKAGE_LISTS}
+RUN /scripts/verify-packages.sh /rootfs $(/scripts/feature-files.sh packages.verify ${FEATURES})
 
 COPY scripts/sign-kernel-modules.sh /scripts/
 RUN --mount=type=secret,id=boot.key --mount=type=secret,id=boot.crt \
     /scripts/sign-kernel-modules.sh /rootfs /kernel-modules
 
 COPY scripts/apply-overlay.sh /scripts/
-COPY config/rootfs /config/rootfs
-RUN /scripts/apply-overlay.sh /config/rootfs /rootfs
+COPY config/features /config/features
+RUN /scripts/apply-overlay.sh /rootfs $(/scripts/feature-files.sh rootfs ${FEATURES})
 COPY config/partitions/*.conf /rootfs/usr/lib/repart.d/
 RUN --mount=type=secret,id=data.key \
     install -D -m 0600 /run/secrets/data.key /rootfs/usr/share/myosc/keys/data.key
@@ -78,17 +84,17 @@ ARG BUILD_MODE=release
 ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} BUILD_MODE=${BUILD_MODE}
 
 COPY scripts/install-packages.sh /scripts/
-COPY config/packages/initrd.txt /config/packages/initrd.txt
+COPY config/initrd/packages.txt /config/initrd-packages.txt
 RUN --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
-    /scripts/install-packages.sh /initrd-root /config/packages/initrd.txt
+    /scripts/install-packages.sh /initrd-root /config/initrd-packages.txt
 
 COPY scripts/assemble-initrd.sh /scripts/
-COPY config/initrd /config/initrd
+COPY config/initrd/rootfs /config/initrd/rootfs
 COPY config/partitions/*.conf /config/partitions/
-RUN /scripts/assemble-initrd.sh /initrd-root /config/initrd /config/partitions
+RUN /scripts/assemble-initrd.sh /initrd-root /config/initrd/rootfs /config/partitions
 
 COPY scripts/copy-initrd-modules.sh /scripts/
-COPY config/initrd-modules.txt /config/initrd-modules.txt
+COPY config/initrd/modules.txt /config/initrd-modules.txt
 RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/kernel-root \
     /scripts/copy-initrd-modules.sh /initrd-root /kernel-root /config/initrd-modules.txt
 
@@ -115,10 +121,12 @@ FROM toolbox AS image
 ARG VERSION=dev
 ARG SOURCE_DATE_EPOCH=0
 ARG EXTRA_CMDLINE=
+ARG FEATURES
 ENV VERSION=${VERSION} SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} EXTRA_CMDLINE=${EXTRA_CMDLINE}
 
 COPY scripts/ /scripts/
 COPY config/boot /config/boot
+COPY config/features /config/features
 COPY config/partitions /config/partitions
 COPY --from=sealed-root /out /sealed-root
 COPY --from=initrd /out/initrd.cpio.zst /initrd.cpio.zst
@@ -132,8 +140,8 @@ RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \
 
 RUN --mount=type=bind,from=rootfs,source=/rootfs,target=/rootfs \
     --mount=type=secret,id=boot.key --mount=type=secret,id=boot.crt --mount=type=secret,id=pcr.key \
-    /scripts/build-uki.sh /rootfs /initrd.cpio.zst /microcode.cpio /sealed-root/root.hash /sealed-root/root.p7s \
-        /config/boot/cmdline.txt /esp
+    /scripts/build-uki.sh /rootfs /initrd.cpio.zst /microcode.cpio /sealed-root/root.hash /sealed-root/root.p7s /esp \
+        $(/scripts/feature-files.sh cmdline.txt ${FEATURES})
 
 RUN /scripts/build-disk-image.sh /esp /sealed-root /config/partitions /out
 

@@ -23,7 +23,7 @@ depend on the mode, so switching does not reinstall packages.
 
 Other ways to shorten a test cycle:
 
-- `PACKAGE_LISTS="base" ./build.sh image` skips containers, VMs and the NVIDIA module build.
+- `FEATURES="" ./build.sh image` builds only `base` and skips containers, VMs and the NVIDIA module build.
 - dnf downloads are cached between builds, so a changed package list only fetches the new packages.
 - `./build.sh rootfs`, `kernel-modules`, `initrd` or `sealed-root` build up to one stage and stop. Inspect
   it with `podman run --rm -it myosc-rootfs ls /rootfs` (the initrd is at `/initrd-root`).
@@ -36,13 +36,13 @@ build.sh                host: creates the keys, runs podman           (./build.s
 vm.sh                   host: boots the newest image in qemu          (./vm.sh fresh)
 plan-partitions.sh      host: previews the partition layout for a disk size
 scripts/                the build steps; each does one thing and documents its inputs at the top
+scripts/lib/            shell libraries the steps source: features, identity, signing keys, build profile, overlays
 config/
-  packages/             package lists, one file per concern
-  rootfs/               files laid over the installed root
-  initrd/               files laid over the installed initrd
-  initrd-modules.txt    kernel modules the initrd carries
+  image.conf            the image identity: name, architecture, Fedora release, release URL, default features
+  features/<name>/      everything one capability adds: packages.txt, packages.verify, rootfs/, kernel-module.sh, cmdline.txt
+  initrd/               the initrd: packages.txt, modules.txt and the rootfs/ laid over it
   partitions/           partition definitions: sizes, weights, encryption
-  boot/                 kernel command line, boot loader settings
+  boot/                 boot loader settings
 ```
 
 ## Build pipeline
@@ -81,19 +81,19 @@ layers). A file nobody touched keeps following the image; a file this host chang
 
 ## Features
 
-The default build installs five package lists from `config/packages/`: `base`, `containers` (podman, Incus,
-distrobox), `virt` (QEMU/KVM, libvirt, swtpm), `nvidia` and `desktop`.
+The image is `base` plus the features in `FEATURES`: `firmware`, `laptop`, `devel`, `containers` (podman, Incus,
+distrobox), `virt` (QEMU/KVM, libvirt, swtpm), `nvidia` and `desktop`. A feature is a directory in
+`config/features/`; see the README there for what it may hold.
 
 The desktop is niri on greetd with tuigreet, PipeWire audio, Bluetooth, and Flatpak (Flathub is added on
-first network connection) for applications; foot is the terminal and browsers come as Flatpaks. `desktop.verify` checks
+first network connection) for applications; foot is the terminal and browsers come as Flatpaks. `packages.verify` checks
 that RPM Fusion's full ffmpeg really replaced Fedora's, since the browser's H.264 support depends on it.
-Any list may have a `<name>.verify` file with packages that must (or, with `!`, must not) be installed.
 With a display manager installed the default boot target is `graphical.target`.
 
-The NVIDIA driver uses the open kernel modules (Turing and newer GPUs). `config/kernel-modules/nvidia.sh`
+The NVIDIA driver uses the open kernel modules (Turing and newer GPUs). `config/features/nvidia/kernel-module.sh`
 rebuilds the module from RPM Fusion's source for the exact kernel the root installs, and
 `scripts/sign-kernel-modules.sh` signs it with the boot key. Any other out-of-tree module (ZFS, ...) is one more
-recipe in `config/kernel-modules/`, built when its name is in `PACKAGE_LISTS`; see the README there. The kernel only loads signed modules
+recipe in its own feature directory; see the README there. The kernel only loads signed modules
 (`module.sig_enforce=1`), so enrol `boot.der` on the host before the driver can load. Without a GPU nothing
 loads and nothing fails.
 
@@ -132,16 +132,16 @@ without one are created on first boot.
 
 | To | Edit |
 |---|---|
-| Add or remove a package | a list in `config/packages/`, or add a list and build with `PACKAGE_LISTS="base containers mylist"` |
-| Add a file, unit or setting to the OS | a file under `config/rootfs/` at its final path |
-| Change what the initrd does | `config/initrd/`; every `.service` and `.mount` unit there is enabled automatically |
-| Build an out-of-tree kernel module | a recipe in `config/kernel-modules/` plus a package list of the same name |
-| Add a kernel module to the initrd | `config/initrd-modules.txt` |
-| Change kernel arguments | `config/boot/cmdline.txt`, or `EXTRA_CMDLINE` for one build |
+| Add or remove a package | `packages.txt` of a feature in `config/features/`, or a new feature directory built with `FEATURES="desktop mylist"` |
+| Add a file, unit or setting to the OS | a file under `rootfs/` of the feature that needs it (`base` for everything), at its final path |
+| Change what the initrd does | `config/initrd/rootfs/`; every `.service` and `.mount` unit there is enabled automatically |
+| Build an out-of-tree kernel module | `kernel-module.sh` in a feature directory |
+| Add a kernel module to the initrd | `config/initrd/modules.txt` |
+| Change kernel arguments | `cmdline.txt` of a feature (`base` for all hosts), or `EXTRA_CMDLINE` for one build |
 | Resize the slots or data | `config/partitions/*.conf`, checked with `./plan-partitions.sh` |
-| Use another Fedora release | `FEDORA_RELEASE` in the `Containerfile` |
-| Leave a feature out | drop its list from `PACKAGE_LISTS`, for example `PACKAGE_LISTS="base firmware containers"` is a headless server without NVIDIA, VMs or desktop |
-| Add an operator recipe | drop a `*.just` file in `/etc/myosc/just` on a host, or `config/rootfs/usr/share/myosc/just` in the image |
+| Rename the image, change the release or architecture | `config/image.conf` |
+| Leave a feature out | drop it from `FEATURES`, for example `FEATURES="firmware containers"` is a headless server without NVIDIA, VMs or desktop |
+| Add an operator recipe | drop a `*.just` file in `/etc/myosc/just` on a host, or `config/features/base/rootfs/usr/share/myosc/just` in the image |
 
 ## The myosc command
 

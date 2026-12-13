@@ -1,0 +1,4 @@
+enable podman.socket
+enable netavark-dhcp-proxy.socket
+enable incus.socket
+enable incus-startup.service
