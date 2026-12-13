@@ -25,12 +25,9 @@ assert_equal "name=demo keep={{OTHER}}" "$(tr '\n' ' ' < "$WORK/root/file" | sed
 apply_overlay "$WORK/second" "$WORK/root" IMAGE_NAME
 assert_equal "name=second demo" "$(cat "$WORK/root/file")" "later overlay wins"
 
-BUILD_MODE=dev
 # shellcheck source=scripts/lib/build-profile.sh
 source scripts/lib/build-profile.sh
-assert_equal "-zzstd,level=1" "$(erofs_compression)" "dev compression"
-BUILD_MODE=release
-assert_equal "-zzstd,level=19" "$(erofs_compression)" "release compression"
-BUILD_MODE=bogus
-assert_equal "" "$(erofs_compression 2>/dev/null || true)" "unknown mode fails"
+assert_equal "-zzstd,level=1" "$(BUILD_MODE=dev erofs_compression)" "dev compression"
+assert_equal "-zzstd,level=19" "$(BUILD_MODE=release erofs_compression)" "release compression"
+assert_equal "" "$(BUILD_MODE=bogus erofs_compression 2>/dev/null || true)" "unknown mode fails"
 echo "overlay: ok"
