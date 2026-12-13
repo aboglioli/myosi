@@ -1,0 +1,5 @@
+# Laptop power management. power-profiles-daemon owns the CPU and platform profile; myosc-power-tune
+# adds the battery-only policy it does not cover. Safe on servers: both skip hosts without a battery.
+power-profiles-daemon
+upower
+thermald

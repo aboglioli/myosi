@@ -1,0 +1,9 @@
+NAME="myosc"
+PRETTY_NAME="myosc"
+ID=myosc
+ID_LIKE=fedora
+VERSION_ID=@VERSION@
+IMAGE_ID=myosc
+IMAGE_VERSION=@VERSION@
+VARIANT_ID=base
+HOME_URL="https://github.com/aboglioli/myosi"

@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Applies the battery or AC power policy: power-profiles-daemon profile, PCI runtime power
+# management and the battery charge limit. Settings come from /etc/myosc/power.conf.
+#
+# Usage: power-tune
+
+set -euo pipefail
+
+readonly CONFIG=/etc/myosc/power.conf
+PROFILE_ON_AC=balanced
+PROFILE_ON_BATTERY=power-saver
+CHARGE_END_THRESHOLD=80
+
+set_profile() {
+    powerprofilesctl set "$1" 2> /dev/null || true
+}
+
+set_runtime_power_management() {
+    local control
+    for control in /sys/bus/pci/devices/*/power/control; do
+        echo auto > "$control" 2> /dev/null || true
+    done
+}
+
+limit_charge() {
+    local threshold
+    for threshold in /sys/class/power_supply/BAT*/charge_control_end_threshold; do
+        if [ -w "$threshold" ]; then
+            echo "$CHARGE_END_THRESHOLD" > "$threshold"
+        fi
+    done
+}
+
+main() {
+    if [ -r "$CONFIG" ]; then
+        # shellcheck source=/dev/null
+        . "$CONFIG"
+    fi
+    if systemd-ac-power; then
+        set_profile "$PROFILE_ON_AC"
+    else
+        set_profile "$PROFILE_ON_BATTERY"
+    fi
+    set_runtime_power_management
+    limit_charge
+}
+
+main "$@"

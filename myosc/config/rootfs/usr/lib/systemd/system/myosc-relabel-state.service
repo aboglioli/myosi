@@ -1,0 +1,17 @@
+[Unit]
+Description=Label the persistent state on first boot
+DefaultDependencies=no
+After=var.mount home.mount srv.mount
+Before=sysinit.target
+Conflicts=shutdown.target
+ConditionPathExists=!/var/lib/myosc/state-labeled
+ConditionSecurity=selinux
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/restorecon -R -F /var /home /srv
+ExecStart=/usr/bin/mkdir -p /var/lib/myosc
+ExecStart=/usr/bin/touch /var/lib/myosc/state-labeled
+
+[Install]
+WantedBy=sysinit.target

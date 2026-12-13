@@ -1,0 +1,16 @@
+[Transfer]
+ProtectVersion=%A
+Verify=no
+
+[Source]
+Type=url-file
+Path=https://github.com/aboglioli/myosi/releases/latest/download/
+MatchPattern=myosc_@v_%a_@u.root.raw.zst
+
+[Target]
+Type=partition
+Path=auto
+MatchPattern=root-@v
+MatchPartitionType=root
+PartitionFlags=0
+ReadOnly=1

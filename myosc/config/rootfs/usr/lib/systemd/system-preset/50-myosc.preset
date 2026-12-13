@@ -1,0 +1,36 @@
+enable efi.mount
+enable var.mount
+enable home.mount
+enable srv.mount
+enable sshd.service
+enable NetworkManager.service
+enable firewalld.service
+enable systemd-resolved.service
+enable systemd-timesyncd.service
+enable systemd-sysext.service
+enable podman.socket
+enable myosc-relabel-state.service
+
+enable netavark-dhcp-proxy.socket
+enable incus.socket
+enable incus-startup.service
+
+enable virtqemud.socket
+enable virtqemud-ro.socket
+enable virtqemud-admin.socket
+enable virtstoraged.socket
+enable virtnetworkd.socket
+enable virtnodedevd.socket
+enable virtinterfaced.socket
+enable virtnwfilterd.socket
+
+enable nvidia-cdi-refresh.path
+enable nvidia-suspend.service
+enable nvidia-resume.service
+enable nvidia-hibernate.service
+
+enable greetd.service
+enable bluetooth.service
+enable power-profiles-daemon.service
+enable flatpak-setup.service
+enable myosc-power-tune.service

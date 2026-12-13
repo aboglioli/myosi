@@ -1,0 +1,17 @@
+[Unit]
+Description=/sysroot/etc (overlay: factory defaults plus this host's changes)
+DefaultDependencies=no
+IgnoreOnIsolate=yes
+OnFailure=emergency.target
+After=myosc-etc-prepare.service
+Wants=myosc-etc-prepare.service
+Before=initrd.target initrd-switch-root.target
+
+[Mount]
+What=overlay
+Where=/sysroot/etc
+Type=overlay
+Options=lowerdir=/sysroot/usr/share/factory/etc,upperdir=/sysroot/.etc/etc,workdir=/sysroot/.etc/.work,redirect_dir=on
+
+[Install]
+WantedBy=initrd.target initrd-switch-root.target

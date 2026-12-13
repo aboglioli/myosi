@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Lowers the refresh rate of a laptop's built-in panel on battery and puts it
+# back on AC, the way GNOME and KDE do it. niri has no such policy and its
+# `mode` setting is static. Runs for the life of the niri session.
+#
+# The built-in panel is found by connector name (eDP, LVDS, DSI), which the
+# kernel reserves for internal displays on every GPU driver, so no output name
+# is hardcoded. External monitors are left alone. On battery the target is the
+# lowest refresh rate at the panel's current resolution that is still usable;
+# the mode in effect beforehand is remembered and restored on AC, so whatever
+# the niri config chose stays authoritative.
+
+set -euo pipefail
+
+BATTERY_MIN_REFRESH_HZ=48
+INTERNAL_OUTPUT_PATTERN='^(eDP|LVDS|DSI)-'
+RECHECK_SECONDS=60
+
+CONF=/etc/myosc/power.conf
+# shellcheck source=/dev/null
+[ -r "$CONF" ] && . "$CONF"
+
+STATE_DIR=${XDG_RUNTIME_DIR:-/tmp}/myosc-display-refresh-rate
+
+on_ac() {
+    local supply
+    for supply in /sys/class/power_supply/*; do
+        [ "$(cat "$supply/type" 2>/dev/null || true)" = Mains ] || continue
+        [ "$(cat "$supply/online" 2>/dev/null || true)" = 1 ] && return 0
+    done
+    return 1
+}
+
+use_niri_socket() {
+    [ -S "${NIRI_SOCKET:-}" ] && return 0
+    local socket
+    for socket in "${XDG_RUNTIME_DIR:-/run/user/$UID}"/niri.*.sock; do
+        [ -S "$socket" ] || continue
+        export NIRI_SOCKET=$socket
+        return 0
+    done
+    return 1
+}
+
+# One tab-separated line per built-in output that is on and in a listed mode:
+# name, current mode, lowest usable mode. Modes use the exact spelling
+# `niri msg output <name> mode` requires.
+internal_outputs() {
+    niri msg --json outputs | jq -r \
+        --arg pattern "$INTERNAL_OUTPUT_PATTERN" \
+        --argjson floor "$((BATTERY_MIN_REFRESH_HZ * 1000))" '
+        def spell: "\(.width)x\(.height)@\(.refresh_rate / 1000 | floor).\(("00" + (.refresh_rate % 1000 | tostring))[-3:])";
+        .[]
+        | select((.name | test($pattern)) and .current_mode != null)
+        | .modes[.current_mode] as $current
+        | ([.modes[]
+            | select(.width == $current.width and .height == $current.height and .refresh_rate >= $floor)]
+            | min_by(.refresh_rate)) as $lowest
+        | [.name, ($current | spell), (($lowest // $current) | spell)]
+        | @tsv'
+}
+
+set_mode() {
+    niri msg output "$1" mode "$2" || echo "could not set $2 on $1" >&2
+}
+
+apply_policy() {
+    local name current lowest state saved
+    while IFS=$'\t' read -r name current lowest; do
+        state=$STATE_DIR/$name
+        if on_ac; then
+            [ -r "$state" ] || continue
+            saved=$(<"$state")
+            [ "$saved" = "$current" ] || set_mode "$name" "$saved"
+            rm -f "$state"
+            continue
+        fi
+        if [ ! -e "$state" ]; then
+            mkdir -p "$STATE_DIR"
+            printf '%s\n' "$current" > "$state"
+        fi
+        [ "$lowest" = "$current" ] || set_mode "$name" "$lowest"
+    done < <(internal_outputs)
+}
+
+power_source() {
+    if on_ac; then echo ac; else echo battery; fi
+}
+
+# The ACPI AC driver is not guaranteed to emit an event for a change that
+# happens while suspended, and a niri config reload forgets the temporary
+# mode, so the policy is also re-applied every RECHECK_SECONDS.
+watch() {
+    local source last="" status timed_out=0
+    exec {events}< <(exec udevadm monitor --udev --subsystem-match=power_supply)
+    while true; do
+        source=$(power_source)
+        if [ "$source" != "$last" ] || [ "$timed_out" = 1 ]; then
+            apply_policy
+            last=$source
+        fi
+        timed_out=0
+        status=0
+        read -r -t "$RECHECK_SECONDS" -u "$events" _ || status=$?
+        if [ "$status" -gt 128 ]; then
+            timed_out=1
+        elif [ "$status" -ne 0 ]; then
+            return 1
+        fi
+    done
+}
+
+main() {
+    use_niri_socket || { echo "no niri socket" >&2; exit 1; }
+    watch
+}
+
+[ "${BASH_SOURCE[0]}" != "$0" ] || main

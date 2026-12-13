@@ -1,0 +1,12 @@
+[Unit]
+Description=Lower the built-in panel's refresh rate on battery
+Documentation=file:///usr/libexec/myosc/display-refresh-rate
+ConditionPathExistsGlob=/sys/class/power_supply/BAT*
+ConditionPathExistsGlob=%t/niri.*.sock
+After=niri.service
+PartOf=niri.service
+
+[Service]
+ExecStart=/usr/libexec/myosc/display-refresh-rate
+Restart=on-failure
+RestartSec=5

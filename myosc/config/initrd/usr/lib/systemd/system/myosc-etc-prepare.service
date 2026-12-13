@@ -1,0 +1,27 @@
+[Unit]
+Description=Create and label the /etc overlay layers and the state subvolume roots
+DefaultDependencies=no
+IgnoreOnIsolate=yes
+OnFailure=emergency.target
+After=sysroot-.etc.mount
+Wants=sysroot-.etc.mount
+Before=sysroot-etc.mount initrd.target initrd-switch-root.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StandardOutput=journal+console
+StandardError=journal+console
+ExecStart=/usr/bin/mkdir -p /sysroot/.etc/etc /sysroot/.etc/.work
+ExecStart=/usr/bin/setfattr -n security.selinux -v system_u:object_r:etc_t:s0 /sysroot/.etc/etc
+ExecStart=/usr/bin/setfattr -n security.selinux -v system_u:object_r:etc_t:s0 /sysroot/.etc/.work
+
+ExecStart=/usr/bin/mkdir -p /run/myosc-top
+ExecStart=/usr/bin/mount -o defaults,noatime,compress=zstd:3,subvolid=5 /dev/mapper/data /run/myosc-top
+ExecStart=/usr/bin/setfattr -n security.selinux -v system_u:object_r:var_t:s0 /run/myosc-top/var
+ExecStart=/usr/bin/setfattr -n security.selinux -v system_u:object_r:home_root_t:s0 /run/myosc-top/home
+ExecStart=/usr/bin/setfattr -n security.selinux -v system_u:object_r:var_t:s0 /run/myosc-top/srv
+ExecStart=/usr/bin/umount /run/myosc-top
+
+[Install]
+WantedBy=initrd.target initrd-switch-root.target

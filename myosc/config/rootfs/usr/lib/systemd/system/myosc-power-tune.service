@@ -1,0 +1,12 @@
+[Unit]
+Description=Apply the battery or AC power policy
+ConditionPathExistsGlob=/sys/class/power_supply/BAT*
+After=power-profiles-daemon.service
+Wants=power-profiles-daemon.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/myosc/power-tune
+
+[Install]
+WantedBy=multi-user.target

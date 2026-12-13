@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# myosc: operator entry point. Every *.just module under /usr/share/myosc/just (and /etc/myosc/just for
+# host-local recipes) is imported into one justfile, so adding a recipe means dropping in a file.
+#
+# Usage: myosc [recipe] [args...]    (no recipe lists them)
+
+set -euo pipefail
+
+readonly MODULE_DIRS=(/usr/share/myosc/just /etc/myosc/just)
+JUSTFILE=
+
+generate_justfile() {
+    local dir module
+    printf 'default:\n    @myosc --list\n\n'
+    for dir in "${MODULE_DIRS[@]}"; do
+        [ -d "$dir" ] || continue
+        for module in "$dir"/*.just; do
+            [ -e "$module" ] && printf 'import "%s"\n' "$module"
+        done
+    done
+}
+
+main() {
+    JUSTFILE=$(mktemp --suffix=.just)
+    trap 'rm -f "$JUSTFILE"' EXIT
+    generate_justfile > "$JUSTFILE"
+
+    case ${1:---list} in
+        --list | -l) just --justfile "$JUSTFILE" --list --unsorted ;;
+        *) just --justfile "$JUSTFILE" --working-directory / "$@" ;;
+    esac
+}
+
+main "$@"
