@@ -512,6 +512,28 @@ no first-boot relabel in the picture at all.
   layer would stack its own overlay over this one and shadow operator
   writes. Reconciling the two still needs a design pass.
 
+**Unlocking, and what a failure looks like.**
+
+- `dev-mapper-data.device` carries `JobTimeoutSec=infinity` in the initrd.
+  `sysroot-.etc.mount` waits for that device, and a device job gives up
+  after 90 seconds by default — while `myosi-data-attach` may still be
+  waiting for a passphrase typed at the console. Without the drop-in a slow
+  typist gets a failed boot.
+- `data-attach` tests the bootstrap key with `--disable-external-tokens`.
+  With token plugins cryptsetup can open a sealed volume through its TPM2
+  token and report success for a key file that opens nothing; the attach
+  with that key file then fails over to a passphrase prompt on a host that
+  should unlock unattended.
+- Every unit of the chain lists `myosi-boot-failed.service` before
+  `emergency.target` in `OnFailure=`. It only prints what to do next: the
+  emergency shell is useless to someone without the root password.
+- The chain still uses `Wants=`, as recorded in `myosi-data-attach.service`.
+  Chaining the four units with `Requires=` and making
+  `initrd-switch-root.target` require `sysroot-etc.mount` would state the
+  intent better, but whether that stops the pivot after a failure, and
+  whether it cascades a stop across the isolate, is only answered by
+  breaking the unlock in a VM. Do that before changing it.
+
 ### Boot path summary
 
 ```

@@ -1,0 +1,11 @@
+[Unit]
+Description=Explain how to recover from a failed boot
+Documentation=https://github.com/aboglioli/myosi/blob/main/README.md
+DefaultDependencies=no
+IgnoreOnIsolate=yes
+
+[Service]
+Type=oneshot
+StandardOutput=journal+console
+StandardError=journal+console
+ExecStart=/usr/bin/echo "myosi: the system could not finish starting; the reason is in the lines above. Restart and choose the previous image in the boot menu. If the data volume or a disk of its pool cannot be unlocked, enter your passphrase or recovery key when asked, or boot the installer USB and unlock it from there."
