@@ -141,7 +141,9 @@ do_create() {
 }
 
 do_delete() {
-    if ! nmcli -t -f NAME con show 2>/dev/null | grep -qx "$BRIDGE"; then
+    local profiles
+    profiles=$(nmcli -t -f NAME con show 2>/dev/null) || profiles=
+    if ! grep -qx "$BRIDGE" <<< "$profiles"; then
         echo "No NetworkManager connection named $BRIDGE — nothing to delete."
         return 0
     fi
