@@ -34,6 +34,8 @@ myosi/
 ├── mkosi.postinst, mkosi.finalize, mkosi.version
 ├── scripts/                    host-side build/CI helpers (keys, stage-artifacts,
 │                               sysupdate manifest, VM boot test)
+├── scripts/check/              static checks run by `just check`
+├── tests/                      one `*.test.sh` per behaviour; needs no build, no root
 ├── keys/                       signing key staging (key material is gitignored)
 ├── credentials/                examples only
 ├── .github/workflows/          build.yml (validate, build, release), vm-test.yml
@@ -73,20 +75,20 @@ sysext, mount or unit behaviour.
 - Never run mount or umount experiments against the live `/etc`, `/usr` or
   `/var`. Use `unshare -m` or a throwaway namespace/VM; a stray `umount /etc`
   takes a host down.
-- Run formatters and linters before committing; shell changes need
-  `shellcheck -S warning`, which CI enforces.
+- Run `just check` before committing. It lints every script with shellcheck
+  at `warning` level from a pinned image (needs podman), checks the recipes
+  and the build scripts, and runs every `tests/*.test.sh`. CI runs the same.
 
 ## Validating a change
 
 CI (`build.yml`) runs on PRs and only publishes on tags. Its `validate` job
-lints the shipped shell scripts with shellcheck, checks that no postinst runs a
-raw `dnf` package operation, and parses `mkosi summary`. The full build, the
-release staging and the first-boot qemu test (`vm-test.yml`) run on release
-builds.
+runs `just check` (shellcheck over every script, no recipe splicing a parameter
+into shell text, no postinst running a raw `dnf` package operation, and the
+tests) and parses `mkosi summary`. The full build, the release staging and the
+first-boot qemu test (`vm-test.yml`) run on release builds.
 
 ```bash
-shellcheck -S warning <changed scripts>
-just --list
+just check            # lint + tests, no build and no root
 just build            # incremental local image (mkosi -fi)
 just build full       # clean build (mkosi -ff), what CI does
 just vm               # boot the result in qemu
@@ -95,6 +97,29 @@ just vm               # boot the result in qemu
 Say in the PR what you did not boot or build. Logic that needs a compositor, a
 battery or a GPU can be tested against stubs (a fake `niri`, a fake sysfs); say
 so.
+
+## Operator commands and tests
+
+`myosi <recipe>` imports every `*.just` under `/usr/share/myosi/just` into one
+justfile with `set positional-arguments`.
+
+- **A recipe never interpolates one of its parameters** (`{{name}}`) into its
+  shell text: a value with a quote or a semicolon would run as a command, as
+  root. Parameters reach the recipe as `"$1"` or `"$@"`.
+  `scripts/check/check-recipes.sh` fails `just check` on a spliced parameter and
+  when the shipped modules do not parse together.
+- **A recipe that takes arguments or holds logic is a script in
+  `/usr/libexec/myosi` with a test**; the recipe only calls it with `"$@"`.
+  The script validates every argument before it acts and sources `lib.sh`
+  relative to itself, so the test runs it from the repository.
+- **Tests** are `tests/*.test.sh`, each ending with `<name>: ok`. They run the
+  real script against temporary directories and replace only what needs root
+  or hardware, through the script's documented environment variables or a stub
+  earlier on `PATH`. No shared test helper files. Add or extend a test with
+  every behaviour change. A test never cuts lines out of a script, and no
+  script grows a switch that turns a production check off.
+- What no test covers: anything that needs a boot, a real disk, a TPM or a
+  release. Say in the PR that it was not exercised.
 
 ## Decisions and exceptions
 

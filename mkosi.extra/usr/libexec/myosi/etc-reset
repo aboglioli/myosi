@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Stops overriding one path of /etc, so it follows the image again. The
+# change shows after a reboot.
+#
+# Usage: etc-reset <path>    (a path below /etc, with or without the /etc/ prefix)
+# Environment: MYOSI_ETC_LAYERS (the mounted /etc subvolume, default /.etc)
+
+set -euo pipefail
+
+LIBEXEC=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+# shellcheck source=mkosi.extra/usr/libexec/myosi/lib.sh
+. "$LIBEXEC/lib.sh"
+
+readonly LAYERS=${MYOSI_ETC_LAYERS:-/.etc}
+readonly UPPER=$LAYERS/etc
+
+main() {
+    local path=${1:-} relative
+    if [ "$#" -ne 1 ]; then
+        echo "usage: myosi etc-reset <path>" >&2
+        exit 2
+    fi
+    require_root
+    # Without the upper we cannot tell what is overridden, and a
+    # reassuring answer would be a wrong one.
+    if [ ! -d "$UPPER" ]; then
+        echo "$UPPER is missing — /etc is not overlay-backed on this boot." >&2
+        exit 1
+    fi
+    relative=${path#/etc/}
+    case "$relative" in
+        '' | /* | *..*)
+            echo "ERROR: bad path: $path" >&2
+            exit 2
+            ;;
+    esac
+    if [ ! -e "$UPPER/$relative" ] && [ ! -L "$UPPER/$relative" ]; then
+        echo "$relative is not overridden here — it already comes from the image."
+        exit 0
+    fi
+    # Files and symlinks only. Removing a DIRECTORY from the upper of a
+    # mounted overlay breaks the merged listing of that path until the
+    # overlay is re-established: lookups by name keep working, but
+    # readdir returns nothing — which is exactly how /etc/profile.d and
+    # fonts/conf.d are consumed. Verified: only a remount restores it.
+    if [ -d "$UPPER/$relative" ] && [ ! -L "$UPPER/$relative" ]; then
+        echo "ERROR: $relative is a directory in the upper." >&2
+        echo "Reset its files individually; removing the directory itself" >&2
+        echo "would empty that path's listing until the next boot." >&2
+        exit 4
+    fi
+    rm -f -- "$UPPER/$relative"
+    echo "removed $relative from the overlay upper. Reboot to apply."
+    echo "Until then /etc/$relative may still show the old content: the kernel"
+    echo "does not promise a coherent view of an overlay whose upper was"
+    echo "edited underneath it, and only the initrd can remount /etc."
+}
+
+main "$@"

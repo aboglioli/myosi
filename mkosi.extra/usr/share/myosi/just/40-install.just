@@ -11,7 +11,7 @@
 install target *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ -z "{{target}}" ]; then
+    if [ -z "$1" ]; then
         echo "Usage: myosi install <target-device> [source] [--reset-identity]" >&2
         exit 1
     fi
@@ -24,4 +24,4 @@ install target *args:
     # operator is, not the wrapper's transient justfile dir.
     cd "{{ invocation_directory() }}"
     sudo --preserve-env=MYOSI_GH_TOKEN,GH_TOKEN,GITHUB_TOKEN,MYOSI_REPO \
-        "$script" {{target}} {{args}}
+        "$script" "$@"

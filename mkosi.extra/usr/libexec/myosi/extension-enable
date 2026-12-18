@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Downloads one sysext of a release into the versioned store, turns its
+# sysupdate feature on and merges it.
+#
+# Usage: extension-enable <name> [version]
+#   version defaults to the booted image's: sysext-select only activates the
+#   version matching IMAGE_VERSION, and a kernel-module sysext must match the
+#   running kernel. `myosi update` moves base and sysexts forward together.
+
+set -euo pipefail
+
+LIBEXEC=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+# shellcheck source=mkosi.extra/usr/libexec/myosi/lib.sh
+. "$LIBEXEC/lib.sh"
+
+# Sysext generations kept in the store, as the transfers' InstancesMax=.
+readonly STORED_VERSIONS=2
+
+# No pipeline into head -1: it can SIGPIPE the producer under pipefail.
+booted_image_version() {
+    local file version
+    for file in /usr/lib/os-release /etc/os-release; do
+        [ -f "$file" ] || continue
+        version=$(awk -F= '$1=="IMAGE_VERSION"{gsub(/^"|"$/,"",$2);print $2;exit}' "$file")
+        if [ -n "$version" ]; then
+            printf '%s\n' "$version"
+            return 0
+        fi
+    done
+}
+
+remove_old_versions() {
+    local name=$1 old
+    local -a stored
+    mapfile -t stored < <(find "$STORE" -maxdepth 1 -type f -name "${name}_*.raw" -printf '%p\n' 2>/dev/null | sort -V)
+    if [ "${#stored[@]}" -gt "$STORED_VERSIONS" ]; then
+        for old in "${stored[@]:0:${#stored[@]}-STORED_VERSIONS}"; do
+            rm -f "$old"
+        done
+    fi
+}
+
+main() {
+    local name=${1:-} requested=${2:-} repo version arch asset workdir
+    if [ $# -lt 1 ] || [ $# -gt 2 ] || [ -z "$name" ]; then
+        echo "Usage: myosi extension-enable <name> [version]" >&2
+        exit 2
+    fi
+    require_root
+    validate_name "$name" sysext
+    if [ -n "$requested" ]; then
+        validate_name "$requested" version
+    fi
+
+    sysupdate_env
+    if [ ! -f "$SU_DIR/$name.feature" ]; then
+        echo "ERROR: unknown sysext feature: $name" >&2
+        echo "Available features:" >&2
+        find "$SU_DIR" -maxdepth 1 -name '*.feature' -printf '  %f\n' 2>/dev/null | sed 's/\.feature$//' >&2
+        exit 4
+    fi
+
+    repo=$(myosi_repo)
+    if [ -z "$requested" ]; then
+        version=$(booted_image_version)
+        [ -n "$version" ] || { echo "ERROR: IMAGE_VERSION not found in os-release; pass an explicit version" >&2; exit 5; }
+    else
+        version=$(resolve_version "$requested" "$repo")
+        [ -n "$version" ] || { echo "ERROR: failed to resolve release version" >&2; exit 5; }
+    fi
+
+    # Asset name matches the build (Output=%i_%v_%a): <feature>_<VER>_<ARCH>.raw.
+    arch=$(uname -m | sed -e 's/^x86_64$/x86-64/' -e 's/^aarch64$/arm64/')
+    asset="${name}_${version}_${arch}.raw"
+    workdir=$(mktemp -d)
+    # shellcheck disable=SC2064 # the directory is known now and must not change
+    trap "rm -rf -- '$workdir'" EXIT
+    echo "Downloading $asset from $repo@$version..."
+    download_release_asset "$version" "$asset" "$workdir/$asset" "$repo"
+
+    install -d -m 0755 "$STORE"
+    install -m 0644 "$workdir/$asset" "$STORE/$asset"
+    remove_old_versions "$name"
+
+    feature_enable "$name" sysupdate.d
+    refresh_sysext
+
+    if ! image_cert_trusted; then
+        echo >&2
+        echo "NOTE: image.crt isn't loaded into .platform/.machine yet" >&2
+        echo "      sysext merged with integrity-only validation." >&2
+        echo "      See README § Step 3c for the full procedure." >&2
+    fi
+
+    if [ -n "$requested" ]; then
+        echo "Enabled sysext '$name' at version $requested."
+    else
+        echo "Enabled sysext '$name' at the booted image version."
+    fi
+}
+
+main "$@"

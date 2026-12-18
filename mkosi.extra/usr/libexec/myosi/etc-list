@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Lists what this host changed in /etc, read from the upper layer of the
+# overlay: `changed` for a file or symlink written here, `deleted` for a
+# file of the image that was removed here.
+#
+# Usage: etc-list
+# Environment: MYOSI_ETC_LAYERS (the mounted /etc subvolume, default /.etc)
+
+set -uo pipefail
+
+readonly LAYERS=${MYOSI_ETC_LAYERS:-/.etc}
+readonly UPPER=$LAYERS/etc
+
+main() {
+    local status=0
+    # Without the upper we cannot tell what is overridden, and a
+    # reassuring answer would be a wrong one.
+    if [ ! -d "$UPPER" ]; then
+        echo "$UPPER is missing — /etc is not overlay-backed on this boot." >&2
+        exit 1
+    fi
+    cd "$UPPER" || exit 1
+    # Some /etc subdirectories are 0750 root-only: a non-root audit lists what
+    # it can read and says so, while root keeps find's real exit status.
+    if [ "$EUID" -ne 0 ]; then
+        echo "NOTE: run as root for a complete list." >&2
+        exec 2>/dev/null
+    fi
+    # -type l as well as -type f: `systemctl enable` writes SYMLINKS here,
+    # and those are among the most important things an operator changes.
+    find . -mindepth 1 \( -type f -o -type l \) -printf 'changed  %P\n' || status=$?
+    # A deleted factory file leaves an overlayfs whiteout in the upper: a
+    # character device with major/minor 0:0, not a regular file.
+    find . -mindepth 1 -type c -printf 'deleted  %P\n' || status=$?
+    if [ "$EUID" -eq 0 ]; then
+        exit "$status"
+    fi
+}
+
+main "$@"

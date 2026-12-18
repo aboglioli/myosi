@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Lists the overrides in /etc that no longer override anything, and drops
+# them on request: a copy identical to the image's file, a symlink with the
+# image's target, a deletion of a file the image no longer ships.
+#
+# Usage: etc-prune [apply]
+# Environment: MYOSI_ETC_LAYERS (the mounted /etc subvolume, default /.etc),
+#              MYOSI_ETC_FACTORY (default /usr/share/factory/etc)
+
+set -uo pipefail
+
+LIBEXEC=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+# shellcheck source=mkosi.extra/usr/libexec/myosi/lib.sh
+. "$LIBEXEC/lib.sh"
+
+readonly LAYERS=${MYOSI_ETC_LAYERS:-/.etc}
+readonly UPPER=$LAYERS/etc
+readonly FACTORY=${MYOSI_ETC_FACTORY:-/usr/share/factory/etc}
+
+main() {
+    local action=${1:-} relative
+    local -a dead=()
+    if [ "$#" -gt 1 ] || { [ -n "$action" ] && [ "$action" != apply ]; }; then
+        echo "usage: myosi etc-prune [apply]" >&2
+        exit 2
+    fi
+    # Without the upper we cannot tell what is overridden, and a
+    # reassuring answer would be a wrong one.
+    if [ ! -d "$UPPER" ]; then
+        echo "$UPPER is missing — /etc is not overlay-backed on this boot." >&2
+        exit 1
+    fi
+    if [ "$EUID" -ne 0 ]; then
+        echo "NOTE: run as root for a complete audit." >&2
+        exec 2>/dev/null
+    fi
+    # An upper file identical to the image's version: overriding nothing.
+    while IFS= read -r relative; do
+        if [ -f "$FACTORY/$relative" ] && cmp -s "$UPPER/$relative" "$FACTORY/$relative"; then
+            dead+=("$relative")
+            echo "identical to image   $relative"
+        fi
+    done < <(cd "$UPPER" && find . -mindepth 1 -type f -printf '%P\n')
+    # Symlinks with the same target as the image's. A `restorecon -R /etc`
+    # copies these up wholesale — it sets an xattr, which forces a
+    # copy-up — so a single relabel can pin dozens of image-owned links.
+    while IFS= read -r relative; do
+        if [ -L "$FACTORY/$relative" ] \
+            && [ "$(readlink -- "$UPPER/$relative")" = "$(readlink -- "$FACTORY/$relative")" ]; then
+            dead+=("$relative")
+            echo "identical to image   $relative"
+        fi
+    done < <(cd "$UPPER" && find . -mindepth 1 -type l -printf '%P\n')
+    # A whiteout for a file the image no longer ships: hiding nothing.
+    while IFS= read -r relative; do
+        if [ ! -e "$FACTORY/$relative" ]; then
+            dead+=("$relative")
+            echo "hides nothing        $relative"
+        fi
+    done < <(cd "$UPPER" && find . -mindepth 1 -type c -printf '%P\n')
+
+    if [ "${#dead[@]}" -eq 0 ]; then
+        echo "nothing to prune"
+        exit 0
+    fi
+    if [ "$action" != apply ]; then
+        echo
+        echo "${#dead[@]} entr(ies) can be dropped. Re-run as: myosi etc-prune apply"
+        exit 0
+    fi
+    require_root
+    # rm -f, never rm -rf: see the directory note in etc-reset. Nothing
+    # in `dead` is a directory, and this keeps it that way if it ever is.
+    for relative in "${dead[@]}"; do
+        rm -f -- "$UPPER/$relative"
+    done
+    echo "dropped ${#dead[@]} entr(ies). Reboot to apply."
+}
+
+main "$@"

@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Declares a user and creates the account. The record written here is what
+# myosi-users.service re-applies at every boot (groups, subordinate ids).
+#
+# Usage: user-create <name> [classic|homed] [uid] [groups] [shell] [realname]
+#   classic   a plain home on the pool, with linger on, so rootless quadlets
+#             start at boot: the choice for a server
+#   homed     a per-user LUKS home that unlocks at login: for a workstation
+#   groups    comma separated
+# Environment: MYOSI_USERS_DIR (where records are written, default /etc/myosi/users)
+
+set -euo pipefail
+
+LIBEXEC=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+# shellcheck source=mkosi.extra/usr/libexec/myosi/lib.sh
+. "$LIBEXEC/lib.sh"
+
+readonly USERS_DIR=${MYOSI_USERS_DIR:-/etc/myosi/users}
+readonly HOMED_SERVICE=io.systemd.Home
+
+default_shell() {
+    if [ -x /usr/bin/fish ]; then
+        echo /usr/bin/fish
+    else
+        echo /bin/bash
+    fi
+}
+
+# Only fields the operator actually set are emitted. An absent uid lets
+# useradd/homectl pick the next free one rather than baking a number that
+# collides on the next host.
+write_record() {
+    local name=$1 storage=$2 uid=$3 groups=$4 shell=$5 realname=$6 record=$7
+    local -a arguments=(--arg name "$name" --arg shell "$shell")
+    local filter='{userName:$name, homeDirectory:("/home/"+$name), shell:$shell}'
+    if [ -n "$uid" ]; then
+        arguments+=(--argjson uid "$uid")
+        filter+=' + {uid:$uid, gid:$uid}'
+    fi
+    if [ -n "$realname" ]; then
+        arguments+=(--arg realname "$realname")
+        filter+=' + {realName:$realname}'
+    fi
+    if [ -n "$groups" ]; then
+        arguments+=(--arg groups "$groups")
+        filter+=' + {memberOf:($groups|split(",")|map(select(length>0)))}'
+    fi
+    # `service` is the discriminator user-provision reads back, and it is a
+    # real user-record field rather than something myosi invented, so homectl
+    # accepts the same file verbatim.
+    if [ "$storage" = homed ]; then
+        arguments+=(--arg service "$HOMED_SERVICE")
+        filter+=' + {service:$service}'
+    fi
+    jq -n "${arguments[@]}" "$filter" > "$record"
+    chmod 0644 "$record"
+}
+
+main() {
+    local name=${1:-} storage=${2:-classic} uid=${3:-} groups=${4:-} shell=${5:-} realname=${6:-} record
+    if [ "$#" -lt 1 ] || [ "$#" -gt 6 ]; then
+        echo "usage: myosi user-create <name> [classic|homed] [uid] [groups] [shell] [realname]" >&2
+        exit 2
+    fi
+    require_root
+    case "$name" in
+        '' | *[!a-z0-9_-]*)
+            echo "invalid user name: '$name'" >&2
+            exit 2
+            ;;
+    esac
+    case "$storage" in
+        classic | homed) ;;
+        *)
+            echo "storage must be classic or homed, got '$storage'" >&2
+            exit 2
+            ;;
+    esac
+    case "$uid" in
+        *[!0-9]*)
+            echo "uid must be a number, got '$uid'" >&2
+            exit 2
+            ;;
+    esac
+    record="$USERS_DIR/$name.user"
+    if [ -e "$record" ]; then
+        echo "$record already exists — edit it, or 'myosi user-forget $name' first" >&2
+        exit 1
+    fi
+    mkdir -p "$USERS_DIR"
+    [ -n "$shell" ] || shell=$(default_shell)
+
+    write_record "$name" "$storage" "$uid" "$groups" "$shell" "$realname" "$record"
+    echo "wrote $record:"
+    sed 's/^/    /' "$record"
+
+    echo "provisioning..."
+    "$LIBEXEC/user-provision" "--storage=$storage" "$name"
+    echo
+    echo "Default password is 'changeme' unless MYOSI_BOOTSTRAP_PASSWORD was set."
+    if [ "$storage" = homed ]; then
+        echo "Change it with: homectl passwd $name"
+    else
+        echo "Change it with: passwd $name"
+    fi
+}
+
+main "$@"

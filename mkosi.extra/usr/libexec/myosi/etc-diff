@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Shows how /etc differs from the image: one file as a unified diff, or the
+# names of everything that differs. Differences are the expected answer, so
+# only a comparison that could not be made fails.
+#
+# Usage: etc-diff [<path>]    (a path below /etc, with or without the /etc/ prefix)
+# Environment: MYOSI_ETC_FACTORY (default /usr/share/factory/etc), MYOSI_ETC (default /etc)
+
+set -uo pipefail
+
+readonly FACTORY=${MYOSI_ETC_FACTORY:-/usr/share/factory/etc}
+readonly ETC=${MYOSI_ETC:-/etc}
+
+main() {
+    local relative=${1:-} status=0
+    if [ "$#" -gt 1 ]; then
+        echo "usage: myosi etc-diff [<path>]" >&2
+        exit 2
+    fi
+    relative=${relative#/etc/}
+    if [ -n "$relative" ]; then
+        diff -u -- "$FACTORY/$relative" "$ETC/$relative" || status=$?
+    else
+        # --no-dereference: /etc has symlinks into /run and /proc, and
+        # following them fills the report with "No such file" noise.
+        diff -rq --no-dereference "$FACTORY" "$ETC" || status=$?
+    fi
+    # diff exits 1 when files differ, which is the normal result here.
+    [ "$status" -le 1 ]
+}
+
+main "$@"

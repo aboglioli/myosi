@@ -10,14 +10,14 @@ bridge-create *args:
     set -euo pipefail
     . /usr/libexec/myosi/lib.sh
     require_root
-    exec {{BRIDGE_SETUP}} create {{args}}
+    exec {{BRIDGE_SETUP}} create "$@"
 
 # Show the bridge, its slaves, and its address. Read-only, no root needed.
 [group('network')]
 bridge-status *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    exec {{BRIDGE_SETUP}} status {{args}}
+    exec {{BRIDGE_SETUP}} status "$@"
 
 # Remove the bridge and give the physical iface a plain connection back.
 [group('network')]
@@ -26,4 +26,4 @@ bridge-delete *args:
     set -euo pipefail
     . /usr/libexec/myosi/lib.sh
     require_root
-    exec {{BRIDGE_SETUP}} delete {{args}}
+    exec {{BRIDGE_SETUP}} delete "$@"
