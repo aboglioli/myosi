@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Answers whether root may be locked: only when an administrator, a member of
+# wheel, could log in and use sudo afterwards, and it is that administrator
+# who asks. An account counts when it has a usable password and shell, is not
+# locked or expired, and for a homed account when its home is present.
+# A lookup that fails is an error, never an empty wheel group.
+#
+# Usage: user-guard can-lock-root     succeeds when root may be locked
+#        user-guard administrators    prints the administrators who can log in
+# Environment: SUDO_USER (invoking operator), ROOT (classic account database, default /)
+
+set -euo pipefail
+shopt -s inherit_errexit
+readonly ROOT=${ROOT:-/}
+readonly OPERATOR=${SUDO_USER:-}
+readonly MACHINE_ID_FILE=$ROOT/etc/machine-id
+export LC_ALL=C
+
+die() { echo "myosi: $*" >&2; exit 1; }
+
+read_storage() {
+    local name=$1 entry machine
+    if entry=$(getent -s files passwd "$name"); then
+        [[ $entry == "$name:"* ]] || die "invalid account record for $name"
+        echo classic
+    else
+        [ "$?" = 2 ] || die 'cannot read local accounts'
+        # homed stores the effective storage type in this host's binding, not necessarily at top level.
+        read -r machine < "$MACHINE_ID_FILE" || die 'cannot read machine identity'
+        [[ $machine =~ ^[0-9a-f]{32}$ ]] || die 'invalid machine identity'
+        homectl inspect "$name" --json=short | jq -e --arg name "$name" --arg machine "$machine" \
+            '.userName == $name and (.binding[$machine].storage // .storage) == "luks"' >/dev/null \
+            || die "cannot identify a local or LUKS homed account for $name"
+        echo homed
+    fi
+}
+
+# Traditional NSS group lookup alone can omit memberships from homed records.
+read_administrators() {
+    local group extra
+    group=$(getent group wheel) || die 'cannot read wheel membership'
+    [[ $group =~ ^wheel:[^:]*:[0-9]+:[^:]*$ ]] || die 'invalid wheel record'
+    extra=$(userdbctl users-in-group wheel --json=short | jq -r 'if .group == "wheel" and (.user | type == "string") then .user else error("invalid membership") end') \
+        || die 'cannot read user database memberships'
+    printf '%s\n' "${group##*:}" "$extra" | tr ',' '\n' | sort -u
+}
+
+# Print only after all lookups succeed. A locked account is known ineligible; a broken lookup is fatal.
+read_eligible() {
+    local members=$1 user entry shell storage status expiry expires now groups machine
+    now=$(date +%s)
+    while IFS= read -r user; do
+        [ -n "$user" ] || continue
+        [ "$user" != root ] || continue
+        [[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die 'invalid wheel member'
+        entry=$(getent passwd "$user") || die "cannot read account for $user"
+        [[ $entry == "$user:"* ]] || die 'invalid account record'
+        shell=${entry##*:}
+        case $shell in ''|*/nologin|*/false) continue ;; esac
+        [ -x "$shell" ] || continue
+        groups=$(id -nG "$user") || die "cannot verify groups for $user"
+        [[ " $groups " == *' wheel '* ]] || die "inconsistent wheel membership for $user"
+        storage=$(read_storage "$user")
+        if [ "$storage" = homed ]; then
+            read -r machine < "$MACHINE_ID_FILE" || die 'cannot read machine identity'
+            # While inactive NSS advertises a fallback shell, not the actual shell used after activation.
+            # A home that was open when the power failed is "dirty" until its next login, which still works.
+            shell=$(homectl inspect "$user" --json=short | jq -r --argjson now "$now" --arg machine "$machine" '
+                if (.status[$machine].state | IN("active", "inactive", "dirty", "lingering")) and
+                   .locked != true and (.notBeforeUSec // 0) <= ($now * 1000000) and
+                   (.notAfterUSec == null or .notAfterUSec > ($now * 1000000)) and
+                   any(.privileged.hashedPassword[]?; startswith("$"))
+                then .shell // "" else "" end') || die "cannot inspect $user"
+            case $shell in ''|*/nologin|*/false) continue ;; esac
+            [ -x "$shell" ] || continue
+        else
+            status=$(passwd --root "$ROOT" --status "$user") || die "cannot check password for $user"
+            case $status in
+                "$user P"|"$user P "*) ;;
+                "$user L"*|"$user NP"*) continue ;;
+                *) die "unknown password state for $user" ;;
+            esac
+            expiry=$(chage --root "$ROOT" --list "$user" | sed -n 's/^Account expires[[:space:]]*:[[:space:]]*//p') || die "cannot check expiry for $user"
+            [ -n "$expiry" ] || die "missing expiry for $user"
+            if [ "$expiry" != never ]; then
+                expires=$(date -d "$expiry" +%s) || die "invalid expiry for $user"
+                [ "$expires" -gt "$now" ] || continue
+            fi
+        fi
+        echo "$user"
+    done <<< "$members"
+    return 0
+}
+
+main() {
+    local command=${1:-} members eligible
+    [ "$#" -eq 1 ] || die 'usage: user-guard can-lock-root|administrators'
+    case $command in
+        administrators | can-lock-root) ;;
+        *) die 'usage: user-guard can-lock-root|administrators' ;;
+    esac
+    members=$(read_administrators)
+    eligible=$(read_eligible "$members")
+    if [ "$command" = administrators ]; then
+        [ -z "$eligible" ] || echo "$eligible"
+        return
+    fi
+    [ -n "$eligible" ] || die 'no wheel user can log in: create and test an administrator first'
+    [[ -n $OPERATOR && $'\n'$eligible$'\n' == *$'\n'"$OPERATOR"$'\n'* ]] \
+        || die "log in as an administrator and run 'sudo myosi root-lock' from there"
+}
+
+main "$@"

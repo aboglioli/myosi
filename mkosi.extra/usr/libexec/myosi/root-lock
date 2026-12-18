@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Locks the password of root. Refused while no administrator could log in and
+# use sudo afterwards: with root locked and no working administrator, the
+# installer USB is the only way back in.
+#
+# Usage: root-lock    (with sudo, from the session of an administrator)
+
+set -euo pipefail
+
+LIBEXEC=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+# shellcheck source=mkosi.extra/usr/libexec/myosi/lib.sh
+. "$LIBEXEC/lib.sh"
+
+main() {
+    if [ "$#" -ne 0 ]; then
+        echo "usage: myosi root-lock" >&2
+        exit 2
+    fi
+    require_root
+    "$LIBEXEC/user-guard" can-lock-root
+    passwd -l root
+    echo "root is locked. Administrators use sudo from their own account."
+}
+
+main "$@"

@@ -608,6 +608,16 @@ trial and sd-boot returns to the previous one when its tries run out.
   skips entries with no tries left and entries newer than the running image.
   `update` releases a pinned default only when the set of boot images changed.
 
+### Locking root
+
+`myosi root-lock` is the only documented way to lock root. `user-guard
+can-lock-root` allows it when the account behind `SUDO_USER` is a member of
+`wheel` that could log in afterwards: a usable password and shell, not locked
+or expired, and for a homed account a home that is present. Wheel membership
+is read from both NSS and `userdbctl`, because a homed record's groups can be
+missing from the plain group lookup. Any lookup that fails refuses the lock;
+an empty answer is never taken for "no administrators, go ahead".
+
 ### Sealing the data volume
 
 `data-seal` replaces the public bootstrap key with a TPM2 slot (or a
