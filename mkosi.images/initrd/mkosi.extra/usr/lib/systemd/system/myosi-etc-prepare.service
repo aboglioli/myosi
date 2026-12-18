@@ -34,6 +34,9 @@ StandardError=journal+console
 # directory baked into the image, so mkdir fails with EROFS and we land in
 # the emergency shell instead of pivoting into a broken /etc.
 ExecStart=/usr/bin/mkdir -p /sysroot/.etc/etc /sysroot/.etc/.work
+# The one moment the upper may be edited: the overlay is not mounted yet.
+# Removes what `myosi etc-reset` queued; it never fails the boot.
+ExecStart=/usr/libexec/myosi/apply-etc-reset
 ExecStart=/usr/bin/setfattr -n security.selinux -v system_u:object_r:etc_t:s0 /sysroot/.etc/etc
 ExecStart=/usr/bin/setfattr -n security.selinux -v system_u:object_r:etc_t:s0 /sysroot/.etc/.work
 

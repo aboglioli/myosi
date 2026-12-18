@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Lists the overrides in /etc that no longer override anything, and drops
-# them on request: a copy identical to the image's file, a symlink with the
-# image's target, a deletion of a file the image no longer ships.
+# Lists the overrides in /etc that no longer override anything, and on
+# request queues them to be dropped at the next boot (see etc-reset): a copy
+# identical to the image's file, a symlink with the image's target, a deletion
+# of a file the image no longer ships.
 #
 # Usage: etc-prune [apply]
 # Environment: MYOSI_ETC_LAYERS (the mounted /etc subvolume, default /.etc),
@@ -68,13 +69,8 @@ main() {
         echo "${#dead[@]} entr(ies) can be dropped. Re-run as: myosi etc-prune apply"
         exit 0
     fi
-    require_root
-    # rm -f, never rm -rf: see the directory note in etc-reset. Nothing
-    # in `dead` is a directory, and this keeps it that way if it ever is.
-    for relative in "${dead[@]}"; do
-        rm -f -- "$UPPER/$relative"
-    done
-    echo "dropped ${#dead[@]} entr(ies). Reboot to apply."
+    "$LIBEXEC/etc-reset" "${dead[@]}" >/dev/null || exit 1
+    echo "queued ${#dead[@]} entr(ies). Reboot to apply; 'myosi etc-reset --cancel' drops the queue."
 }
 
 main "$@"

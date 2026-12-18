@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Removes the /etc paths an operator queued with `myosi etc-reset`, from the overlay's upper layer, before
+# the overlay is mounted: the upper of a mounted overlay must not be edited, so this is the one safe moment.
+# A queued path that is unsafe is dropped with a message. A path that could not be removed stays queued for
+# the next boot. A failed reset never stops the boot: the host comes up with the file it had.
+#
+# Usage: apply-etc-reset
+# Environment: MYOSI_ETC_LAYERS (the directory holding etc/ and reset.queue, default /sysroot/.etc)
+
+set -uo pipefail
+
+readonly LAYERS=${MYOSI_ETC_LAYERS:-/sysroot/.etc}
+readonly UPPER=$LAYERS/etc
+readonly QUEUE=$LAYERS/reset.queue
+
+has_symlink_component() {
+    local relative=$1 current=$UPPER component
+    local -a components
+    IFS=/ read -ra components <<< "$relative"
+    for component in "${components[@]}"; do
+        current+=/$component
+        [ -L "$current" ] && [ "$current" != "$UPPER/$relative" ] && return 0
+    done
+    return 1
+}
+
+safe_relative_path() {
+    local relative=$1
+    [ -n "$relative" ] || return 1
+    case "/$relative/" in
+        *//* | */../* | */./*) return 1 ;;
+    esac
+    [[ $relative != /* ]]
+}
+
+main() {
+    local relative
+    local -a failed=()
+    [ -f "$QUEUE" ] || exit 0
+    while IFS= read -r relative || [ -n "$relative" ]; do
+        if ! safe_relative_path "$relative" || has_symlink_component "$relative"; then
+            echo "myosi: etc-reset skipped unsafe path '$relative'"
+            continue
+        fi
+        if [ ! -e "$UPPER/$relative" ] && [ ! -L "$UPPER/$relative" ]; then
+            continue
+        fi
+        if rm -rf --one-file-system -- "${UPPER:?}/$relative"; then
+            echo "myosi: etc-reset restored /etc/$relative to the image"
+        else
+            echo "myosi: etc-reset could not remove /etc/$relative; it stays queued"
+            failed+=("$relative")
+        fi
+    done < "$QUEUE"
+    if [ "${#failed[@]}" -eq 0 ]; then
+        rm -f "$QUEUE"
+    elif printf '%s\n' "${failed[@]}" > "$QUEUE.new"; then
+        mv -f "$QUEUE.new" "$QUEUE"
+    fi
+    exit 0
+}
+
+main "$@"

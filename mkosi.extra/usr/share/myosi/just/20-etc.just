@@ -22,12 +22,12 @@ etc-list:
 etc-diff *path:
     @/usr/libexec/myosi/etc-diff "$@"
 
-# Stop overriding a path, so it follows the image again. Needs a reboot.
+# Queue paths to follow the image again at the next boot; `--list`, `--cancel`.
 [group('etc')]
-etc-reset path:
+etc-reset +paths:
     @/usr/libexec/myosi/etc-reset "$@"
 
-# List overrides that no longer override anything, and offer to drop them.
+# List overrides that no longer override anything; `apply` queues them to be dropped.
 [group('etc')]
 etc-prune *apply:
     @/usr/libexec/myosi/etc-prune "$@"

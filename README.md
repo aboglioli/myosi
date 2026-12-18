@@ -2149,14 +2149,16 @@ and this host's changes (`/.etc/etc`). The upper is the complete record
 of local drift, so these commands read it directly:
 
 ```bash
-myosi etc-list            # every path this host changed or deleted
+myosi etc-list            # every path in the upper: local, changed, same or deleted
 myosi etc-diff            # which paths differ from the image's defaults
 myosi etc-diff hostname   # content diff of one path
 ```
 
-`etc-list` marks deletions separately — removing a factory file leaves an
-overlayfs whiteout, and it keeps hiding that path even if a later image
-reintroduces it.
+`etc-list` names the state of each path: `local` (the image has no such
+file), `changed` (differs from the image's), `same` (a copy equal to the
+image's file, which nevertheless stopped following the image) and `deleted`
+— removing a factory file leaves an overlayfs whiteout, and it keeps hiding
+that path even if a later image reintroduces it.
 
 `/.etc/etc` is a normal directory, so `find /.etc/etc -type f` answers
 "what did I change here" without any tooling at all.
@@ -2164,9 +2166,12 @@ reintroduces it.
 ### Giving a path back to the image
 
 ```bash
-myosi etc-reset ssh/sshd_config.d/50-myosi.conf   # stop overriding it
+myosi etc-reset ssh/sshd_config.d/50-myosi.conf   # stop overriding it, from the next boot
+myosi etc-reset NetworkManager/conf.d             # a directory: everything below it
+myosi etc-reset --list                            # what is queued
+myosi etc-reset --cancel                          # drop the queue
 myosi etc-prune                                   # what overrides nothing? (dry run)
-myosi etc-prune apply                             # drop all of those
+myosi etc-prune apply                             # queue all of those
 ```
 
 `etc-prune` finds two kinds of dead weight: upper files that are now
@@ -2174,10 +2179,11 @@ byte-identical to the image's version (something rewrote the file without
 changing it, and it silently stopped tracking the image), and whiteouts
 for files the image no longer ships.
 
-Both commands end with **reboot to apply**. The kernel makes no promise
-about the view of an overlay whose upper was edited underneath it, and
-only the initrd can remount `/etc`, so the change is real on disk
-immediately but `/etc` may keep showing the old content until the reboot.
+Both commands only **queue**: nothing changes until the reboot. The kernel
+makes no promise about the view of an overlay whose upper was edited
+underneath it, so the queued paths are removed by the initrd, at the one
+moment the overlay is not mounted. A path that cannot be removed then stays
+queued and is reported on the console; it never stops the boot.
 
 ### Recovery
 
