@@ -2724,25 +2724,26 @@ Ported from `myos`, lives in `mkosi.extra/`. Active on every host.
 | `vm.max_map_count` | 2147483642 | Wine/Proton games (Star Citizen, Tarkov, CS2) |
 | `vm.swappiness` | 180 | zram-first; aggressive swap-to-zram |
 | `vm.vfs_cache_pressure` | 50 | Keep more dir cache in RAM |
-| `vm.watermark_scale_factor` | 500 | Aggressive reclaim |
+| `vm.watermark_scale_factor` / `vm.watermark_boost_factor` | 125 / 0 | zram-only swap: reclaim a little earlier, no boost storms |
 | `vm.dirty_bytes` / `vm.dirty_background_bytes` | 256M / 128M | Predictable writeback |
 | `vm.page-cluster` | 0 | Lower swap latency |
 | `vm.compaction_proactiveness` | 0 | Don't burn CPU compacting |
 | `fs.inotify.max_user_watches` | 524288 | IDEs, build tools |
 | `fs.inotify.max_user_instances` | 8192 | Containers |
-| `fs.file-max` | 2097152 | Servers, many containers |
 | `net.core.default_qdisc` | `fq` | BBR companion |
 | `net.ipv4.tcp_congestion_control` | `bbr` | Lower latency |
 | `net.ipv6.conf.all.use_tempaddr` | 2 | IPv6 privacy extensions |
-| `net.core.{r,w}mem_max` | 16777216 | VM networking buffers |
+| `net.core.{r,w}mem_max` | 16777216 | Buffer ceiling for VM networking and QUIC; the per-socket default stays the kernel's |
 | `net.netfilter.nf_conntrack_max` | 262144 | Many concurrent flows |
-| `kernel.sched_*` | tuned | Desktop responsiveness (EEVDF) |
 | `kernel.nmi_watchdog` | 0 | ~1% CPU saving |
 | `kernel.split_lock_mitigate` | 0 | Gaming perf |
-| `kernel.unprivileged_userns_clone` | 1 | Required for Flatpak, podman |
 | `kernel.printk` | `3 3 3 3` | Quiet console (no LUKS-prompt spam) |
 | `kernel.kptr_restrict` | 2 | Hide kernel pointers from non-root |
 | `kernel.dmesg_restrict` | 1 | dmesg root-only |
+| `net.core.bpf_jit_harden` | 2 | Blind constants in JIT-compiled BPF |
+| `fs.protected_fifos` / `fs.protected_regular` | 2 | No opening another user's file in a sticky directory |
+| `net.ipv4.conf.*.accept_redirects` / `send_redirects`, IPv6 `accept_redirects` | 0 | A neighbour cannot rewrite routes |
+| `net.ipv4.tcp_rfc1337` | 1 | Ignore RST in TIME-WAIT |
 | `net.ipv4.ip_unprivileged_port_start` | 53 | Lets users bind 53+ (DNS, ssh-on-53) |
 
 ### zram (always-on, `/etc/systemd/zram-generator.conf`)

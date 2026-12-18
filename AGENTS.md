@@ -626,6 +626,17 @@ kernels (EEVDF-era):
   paired `modules-load.d` entry the sysctl path doesn't exist when
   sysctl runs and the line silently fails. `50-myosi-conntrack.conf`
   loads `nf_conntrack` early to fix this.
+- **`fs.file-max` is not shipped.** systemd sets it to the kernel's maximum
+  at boot; a line here only lowers it.
+- **No `net.core.{r,w}mem_default`.** A raised default is charged to every
+  socket; only the `*_max` ceilings and the TCP triplets are raised.
+- `61-writeback-limits.rules` caps the dirty data of removable, rotational
+  and MMC disks (`bdi/strict_limit` + `bdi/max_bytes`), so a copy to a slow
+  disk cannot "finish" at once and then stall `sync`, unmount and suspend.
+  Its USB rule is last on purpose: later assignments win.
+- `myosi-btrfs-reclaim.conf` turns on dynamic and periodic reclaim of data
+  chunks through `/sys/fs/btrfs/*/allocation/data/`. It is a tmpfiles `w`
+  line, applied after the pool is mounted.
 - Tuning otherwise tracks Bazzite / CachyOS / Nobara defaults for
   desktop + gaming + container workloads (zRAM-friendly swappiness,
   BBR, TFO, bufferbloat caps).
