@@ -20,6 +20,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Every job starts read-only; the build job alone asks for more.
+permissions:
+  contents: read
+
 concurrency:
   group: myosi-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -32,7 +36,7 @@ jobs:
     name: Validate (lint + summary)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Install just
@@ -79,10 +83,22 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           path: src
+
+      - name: Refuse a tag that is not on main
+        # A release reaches every host. A tag on a commit that never went
+        # through main would ship code nobody reviewed there.
+        working-directory: src
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main"
+            exit 1
+          fi
 
       - name: Hold an empty Release as draft until its assets exist
         # A Release created in the web UI is published, and Latest, before
@@ -324,7 +340,7 @@ jobs:
             case "$name" in
               base-tree) continue ;;
             esac
-            for f in build/${name}_${VER}_${ARCH}.raw*; do
+            for f in "build/${name}_${VER}_${ARCH}".raw*; do
               if [ -f "$f" ] && [ ! -L "$f" ]; then cp "$f" "$GITHUB_WORKSPACE/release/"; fi
             done
           done
@@ -340,9 +356,9 @@ jobs:
           # 10-root.transfer / 11-verity.transfer capture the UUID via
           # the @u wildcard at sysupdate apply time and write it into
           # the destination partition's GPT entry.
-          for f in build/myosi_${VER}_${ARCH}_*.root.raw* \
-                   build/myosi_${VER}_${ARCH}_*.verity.raw* \
-                   build/myosi_${VER}_${ARCH}.verity-sig.raw*; do
+          for f in "build/myosi_${VER}_${ARCH}"_*.root.raw* \
+                   "build/myosi_${VER}_${ARCH}"_*.verity.raw* \
+                   "build/myosi_${VER}_${ARCH}".verity-sig.raw*; do
             # ESP split intentionally not staged: mkosi.repart/00-esp.conf
             # sets SplitName= empty so build/ never contains
             # myosi_<VER>_<ARCH>.esp.raw.zst. Nothing in sysupdate.d/
@@ -354,13 +370,13 @@ jobs:
           done
 
           # Signed UKI.
-          for f in build/myosi_${VER}_${ARCH}.efi*; do
+          for f in "build/myosi_${VER}_${ARCH}".efi*; do
             if [ -f "$f" ] && [ ! -L "$f" ]; then cp "$f" "$GITHUB_WORKSPACE/release/"; fi
           done
 
           # Full disk image (split if >2 GiB for GitHub Release per-file limit).
           FULL=""
-          for cand in build/myosi_${VER}_${ARCH}.raw.zst build/myosi_${VER}_${ARCH}.raw; do
+          for cand in "build/myosi_${VER}_${ARCH}.raw.zst" "build/myosi_${VER}_${ARCH}.raw"; do
             if [ -f "$cand" ]; then FULL="$cand"; break; fi
           done
           if [ -n "$FULL" ]; then
@@ -398,38 +414,14 @@ jobs:
           openssl dgst -sha384 -sign "$GITHUB_WORKSPACE/src/keys/boot.key" \
                   -out SHA256SUMS.sig SHA256SUMS
 
-      - name: Upload assets to the tag's GitHub Release
-        # gh only uploads assets — it never rewrites the name or the
-        # prerelease flag of an existing Release (the old softprops
-        # action renamed every release to "myosi <version>" after the
-        # run). A Release is created only when the tag has none yet,
-        # titled with the bare tag, and with its assets in the same call:
-        # gh keeps it a draft until every upload has finished. A draft
-        # (new, or held by the step at the top of this job) is published
-        # only now. Latest only when this is the newest published calver,
-        # so rebuilding an old tag never moves every host back to it.
+      - name: Upload, verify and publish the tag's GitHub Release
+        # scripts/publish-release.sh keeps a new or held release a draft
+        # until GitHub holds every staged file with the staged checksum,
+        # and only then publishes it. A draft is never Latest, so no host
+        # sees an incomplete release. Latest moves only to the newest
+        # stable calver, so rebuilding an old tag never moves hosts back.
+        # A release that is already public keeps its name and flags.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          published=$(gh release list -R "$REPO" --exclude-drafts --exclude-pre-releases \
-              --limit 1000 --json tagName --jq '.[].tagName')
-          newest=$(printf '%s\n%s\n' "$published" "$TAG" | sort -V | tail -n 1)
-          latest=false
-          [ "$newest" = "$TAG" ] && latest=true
-
-          if ! state=$(gh release view "$TAG" -R "$REPO" --json isDraft,isPrerelease \
-                  --jq '"\(.isDraft) \(.isPrerelease)"' 2>/dev/null); then
-            gh release create "$TAG" release/* -R "$REPO" \
-                --title "$TAG" --notes "" --latest="$latest"
-            exit 0
-          fi
-
-          gh release upload "$TAG" release/* --clobber -R "$REPO"
-          read -r is_draft is_prerelease <<< "$state"
-          if [ "$is_draft" = true ]; then
-            [ "$is_prerelease" = true ] && latest=false
-            gh release edit "$TAG" -R "$REPO" --draft=false --latest="$latest"
-          fi
+          GH_REPO: ${{ github.repository }}
+        run: src/scripts/publish-release.sh "$GITHUB_REF_NAME" "$GITHUB_WORKSPACE/release"

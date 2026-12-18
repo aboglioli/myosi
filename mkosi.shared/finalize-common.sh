@@ -11,6 +11,13 @@
 # (initrd) unlocks data-luks and sysroot-etc.mount mounts the /etc subvol
 # before pivot.
 if [ -d "$BUILDROOT/etc" ]; then
+    # Left by the account tools and package scriptlets during the build:
+    # stale copies of the account databases, their lock, and an API key
+    # that a scriptlet generates once, so every host would share it.
+    for leftover in passwd- shadow- group- gshadow- subuid- subgid- .pwd.lock brlapi.key; do
+        rm -f "$BUILDROOT/etc/$leftover"
+    done
+
     rm -rf "$BUILDROOT/usr/share/factory/etc"
     mkdir -p "$BUILDROOT/usr/share/factory/etc"
     cp -a "$BUILDROOT/etc/." "$BUILDROOT/usr/share/factory/etc/"
@@ -39,6 +46,8 @@ if [ -d "$BUILDROOT/etc" ]; then
         fi
     done < <(find "$BUILDROOT/usr/share/factory/etc" -xtype l -print0)
     echo "finalize-common: absolutised $absolutised escaping symlinks in the factory tree"
+
+    bash "$SRCDIR/mkosi.shared/verify-factory-etc.sh" "$BUILDROOT/usr/share/factory/etc"
 
     find "$BUILDROOT/etc" -mindepth 1 -delete 2>/dev/null || true
     echo "finalize-common: snapshotted /etc → /usr/share/factory/etc ($(find "$BUILDROOT/usr/share/factory/etc" -maxdepth 1 | wc -l) entries) + wiped /etc/*"
