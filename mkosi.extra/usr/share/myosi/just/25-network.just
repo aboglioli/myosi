@@ -1,29 +1,17 @@
 # Host LAN bridge. One bridge serves libvirt, podman and incus alike, so it
 # lives in the base image rather than in a sysext.
 
-BRIDGE_SETUP := "/usr/libexec/myosi/bridge-setup"
-
-# Create the LAN bridge and enslave the default-route iface (br0; over SSH the link drops 5-30 s).
+# Create the LAN bridge over the default-route iface; rolls back by itself if the link does not return.
 [group('network')]
 bridge-create *args:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    . /usr/libexec/myosi/lib.sh
-    require_root
-    exec {{BRIDGE_SETUP}} create "$@"
+    @/usr/libexec/myosi/bridge-setup create "$@"
 
-# Show the bridge, its slaves, and its address. Read-only, no root needed.
+# Show the bridge, its ports and its address. Read-only, no root needed.
 [group('network')]
 bridge-status *args:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    exec {{BRIDGE_SETUP}} status "$@"
+    @/usr/libexec/myosi/bridge-setup status "$@"
 
-# Remove the bridge and give the physical iface a plain connection back.
+# Remove the bridge this command created and bring the original connection back.
 [group('network')]
 bridge-delete *args:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    . /usr/libexec/myosi/lib.sh
-    require_root
-    exec {{BRIDGE_SETUP}} delete "$@"
+    @/usr/libexec/myosi/bridge-setup delete "$@"

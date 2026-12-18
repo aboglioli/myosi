@@ -1361,10 +1361,12 @@ sudo myosi bridge-delete
 ```
 
 `bridge-create` enslaves the default-route iface and moves the host's
-address onto the bridge, which takes the slave's MAC so the host keeps
-its own DHCP reservation. Idempotent — every step checks first, so it is
-safe to re-run after a partial failure. `--name=` builds a differently
-named bridge when one is not enough.
+addressing onto the bridge: the bridge takes the port's MAC, so the host
+keeps its DHCP reservation, and a static address, gateway, DNS and routes
+are copied from the connection that was active. `--name=` builds a
+differently named bridge when one is not enough. `bridge-delete` removes
+only a bridge this command created, and brings the original connection back;
+a bridge made another way (or by an older image) is removed with `nmcli`.
 
 What can attach to it:
 
@@ -1383,13 +1385,11 @@ or resource busy` — so on a bridged host the unmanaged-bridge network is
 how a container gets its own LAN IP.
 
 **Over SSH.** `bridge-create` takes the physical iface down for 5-30 s
-while `br0` inherits its address. If anything fails between those two
-points the script restores the previous connection on the way out, but
-on a headless host a dead-man's switch is still the cheap insurance:
-
-```bash
-sudo systemd-run --on-active=180 nmcli con up "$OLD_CONNECTION"
-```
+while `br0` inherits its address. The change runs under a NetworkManager
+checkpoint: when the host's addresses and default routes are not back on
+the bridge within 40 seconds, or the session dies with the link,
+NetworkManager itself rolls everything back, so a headless host returns to
+the connection it had. `bridge-delete` is protected the same way.
 
 **Wireless hosts cannot do this.** A station-mode 802.11 link drops
 frames whose source MAC is not the associated station's, so a bridged
@@ -2963,8 +2963,8 @@ sudo myosi status                              # update + sysext state
 sudo myosi vacuum                              # remove old generations
 sudo myosi security-check                      # LUKS, password and /etc finalization
 sudo myosi bridge-create      [--iface=IF]     # LAN bridge br0 for guests (step 3j)
-     myosi bridge-status                       # bridge, slaves, address
-sudo myosi bridge-delete                       # remove it, restore the plain iface
+     myosi bridge-status                       # bridge, ports, address
+sudo myosi bridge-delete                       # remove it, restore the original connection
 sudo myosi install             /dev/sdX [SRC]  # write a release to disk
 ```
 
