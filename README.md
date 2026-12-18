@@ -196,11 +196,12 @@ offline. Pass a release version or `latest` to pull a fresh image instead.
 You do not partition, format or encrypt anything by hand: the image carries its
 own partition layout and first boot creates and encrypts the data partition.
 
-**Remove the USB before the first boot from the internal disk, and keep it out
-while the host runs.** Every myosi disk carries a partition labelled `esp`; with
-two of them attached, `/efi` can end up mounted from the wrong disk, and updates
-then write the new boot image to a disk the machine does not boot from. See
-[Known pitfalls](#known-pitfalls).
+**Remove the USB before the first boot from the internal disk.** The firmware
+may otherwise boot the installer again. `/efi` is always the partition the
+running system booted from, whatever other myosi disks are attached, and
+`myosi update` refuses to run when it cannot prove that; a disk cloned from
+another carries the same partition identifiers, so detach one of the two
+before updating.
 
 ### 4. First boot
 
@@ -294,7 +295,7 @@ and the [Multi-disk storage runbook](#multi-disk-storage-runbook-appendix).
 - The disk is only encrypted in a meaningful sense after the bootstrap key slot is killed (step 5).
 - Locking `root` before you have a working user leaves only the USB installer as a way back in.
 - A homed user cannot be renamed later; pick the real name once.
-- Two attached disks that both carry a myosi `esp` partition can make `/efi` mount the wrong one.
+- A disk cloned from another has the same partition identifiers; `myosi update` refuses to run while both are attached.
 - Hibernation is unavailable (kernel lockdown); suspend works.
 - If sysexts will not merge with `key is not available`, the image certificate is not enrolled (step 6).
 

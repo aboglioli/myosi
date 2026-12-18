@@ -32,8 +32,8 @@ enable myosi-users.service
 
 # Explicit mounts for all data subvolumes: gpt-auto-generator is unreliable
 # on verity-protected installs (systemd 259), so we own every post-pivot
-# mount; explicit Options= keeps zstd:3 + noatime.
-enable efi.mount
+# mount; explicit Options= keeps zstd:3 + noatime. /efi is not here: the
+# myosi-esp-mount generator writes it from the partition the system booted from.
 enable var.mount
 enable home.mount
 enable srv.mount

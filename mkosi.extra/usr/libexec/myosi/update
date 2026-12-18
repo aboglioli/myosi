@@ -73,6 +73,9 @@ main() {
     require_root
     sysupdate_env
     command -v "$SYSUPDATE" >/dev/null || { echo "ERROR: $SYSUPDATE is required" >&2; exit 4; }
+    # The UKI goes to /efi. Written to another disk's ESP it would be reported
+    # as installed while the machine keeps booting the old one.
+    "$LIBEXEC/esp-check"
     warn_if_bootstrap_key_opens
 
     # The url-file source exposes only the latest release

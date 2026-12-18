@@ -32,6 +32,13 @@ security-check:
         systemd-cryptenroll "$DEV" 2>/dev/null | sed 's/^/    /' || true
     fi
 
+    echo "== boot partition =="
+    if esp_report=$(/usr/libexec/myosi/esp-check 2>&1); then
+        pass "/efi is the partition this system booted from"
+    else
+        fail "${esp_report#myosi: } — an update would not reach the disk that boots"
+    fi
+
     if [ -e /efi/keys/data.key ]; then
         warn "bootstrap key present on the unencrypted ESP: rm -f /efi/keys/data.key"
     else
