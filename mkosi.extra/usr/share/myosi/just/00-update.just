@@ -62,4 +62,6 @@ vacuum:
     sysupdate_env
 
     command -v "$SYSUPDATE" >/dev/null || { echo "ERROR: $SYSUPDATE is required" >&2; exit 4; }
+    # Vacuum deletes boot images from /efi: only from the partition this system booted from.
+    /usr/libexec/myosi/esp-check
     "$SYSUPDATE" vacuum 2>/dev/null || true
