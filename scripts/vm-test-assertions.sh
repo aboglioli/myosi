@@ -165,6 +165,12 @@ echo "== boot partition =="
 check "/efi is the partition this system booted from" "yes" \
     "$(/usr/libexec/myosi/esp-check >/dev/null 2>&1 && echo yes || echo no)"
 
+echo "== boot health =="
+# The check that gates boot blessing: a false failure here would send every
+# updated host back to its previous image after three boots.
+HEALTH_OUT=$(/usr/libexec/myosi/health-check 2>&1) && ok "health-check passes" \
+    || bad "health-check passes" "$HEALTH_OUT"
+
 echo "== security finalization =="
 # The bootstrap LUKS key must live only in the verity root / initrd. A copy
 # on the ESP is readable offline by anyone holding the disk, and no runtime

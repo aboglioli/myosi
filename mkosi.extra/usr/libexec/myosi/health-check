@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Decides whether this boot is good. It runs before boot-complete.target, which marks the booted image
+# as successful; while it fails the boot stays on trial and the boot loader falls back to the previous
+# image when the attempts run out.
+#
+# The base checks are built in: the root is the read-only sealed image on a verified dm-verity device, the
+# state is mounted from the unlocked data volume with /etc as its overlay, /efi is the partition this system
+# booted from, and SELinux enforces. A check that cannot be carried out fails. The image, a sysext and the
+# host add executables to the health directories; each must exit 0 when the system does what its role
+# requires (for example: the management service answers locally). A check must not depend on a remote
+# service, and one shipped by a sysext must pass on every host that enables the sysext.
+#
+# An operator runs the same checks at any time with `myosi health`; that only reports.
+#
+# Usage: health-check
+# Environment: HEALTH_DIRS (colon separated, default /usr/lib/myosi/health.d:/etc/myosi/health.d)
+
+set -uo pipefail
+shopt -s inherit_errexit
+
+readonly HEALTH_DIRS=${HEALTH_DIRS:-/usr/lib/myosi/health.d:/etc/myosi/health.d}
+readonly CHECK_TIMEOUT=60
+LIBEXEC=$(dirname "$0")
+readonly LIBEXEC
+# shellcheck source=mkosi.extra/usr/libexec/myosi/data-mount.sh
+source "$LIBEXEC/data-mount.sh" || exit 1
+failures=0
+
+fail() {
+    echo "health: FAIL $*" >&2
+    failures=$((failures + 1))
+}
+
+# mount_field <target> <column>: one column of the mount on exactly that target; fails when nothing is mounted there.
+mount_field() {
+    findmnt --noheadings --mountpoint "$1" --output "$2" 2> /dev/null
+}
+
+# The root must be the sealed image, read-only, on the dm-verity device the kernel verified.
+check_root() {
+    local status
+    [ "$(mount_field / FSTYPE)" = erofs ] || fail "the root is not the sealed image"
+    is_mapping_source "$(mount_field / SOURCE)" /dev/mapper/root || fail "the root is not on the verified device"
+    [[ ,$(mount_field / OPTIONS), == *,ro,* ]] || fail "the root is writable"
+    status=$(LC_ALL=C veritysetup status root 2> /dev/null) || { fail "the root is not on a dm-verity device"; return; }
+    { [[ $status =~ type:\ +VERITY ]] && [[ $status =~ status:\ +verified ]]; } || fail "the dm-verity device of the root is not verified"
+}
+
+# The state must come from the unlocked data volume, and /etc must be the overlay over it.
+check_state() {
+    local target source expected options layer
+    for target in /var /home /srv /.etc; do
+        source=$(mount_field "$target" SOURCE) || { fail "$target is not mounted"; continue; }
+        is_mapping_source "$source" "$DATA_VOLUME" || fail "$target is on $source, not on the data volume"
+        [[ ,$(mount_field "$target" OPTIONS), == *,rw,* ]] || fail "$target is not writable"
+        expected=${target/\/.etc//etc}
+        [ "$(mount_field "$target" FSTYPE)" = btrfs ] || fail "$target is not Btrfs"
+        [ "$(mount_field "$target" FSROOT)" = "$expected" ] || fail "wrong subvolume at $target"
+    done
+    [ "$(mount_field /etc FSTYPE)" = overlay ] || fail "/etc is not the overlay of the image and this host"
+    options=$(mount_field /etc OPTIONS)
+    [[ ,$options, == *,rw,* ]] || fail '/etc is not writable'
+    for layer in lowerdir=/usr/share/factory/etc upperdir=/.etc/etc workdir=/.etc/.work; do
+        # Overlayfs may retain the pre-pivot path names from the initrd.
+        if [[ ,$options, != *,"$layer",* && ,$options, != *,"${layer/=/=\/sysroot}",* ]]; then
+            fail "/etc missing expected $layer"
+        fi
+    done
+}
+
+check_boot_partition() {
+    "$LIBEXEC/esp-check" 2> /dev/null || fail "/efi is not the partition this system booted from"
+    [[ ,$(mount_field /efi OPTIONS), == *,rw,* ]] || fail '/efi is not writable for boot blessing'
+}
+
+check_selinux() {
+    [ "$(getenforce 2> /dev/null)" = Enforcing ] || fail "SELinux is not enforcing"
+}
+
+run_directory_checks() {
+    local directory check
+    local -a directories
+    IFS=: read -ra directories <<< "$HEALTH_DIRS"
+    for directory in "${directories[@]}"; do
+        [ -d "$directory" ] || continue
+        for check in "$directory"/*; do
+            [ -x "$check" ] || continue
+            timeout --kill-after=5 "$CHECK_TIMEOUT" "$check" || fail "$check exited with status $?"
+        done
+    done
+}
+
+main() {
+    check_root
+    check_state
+    check_boot_partition
+    check_selinux
+    run_directory_checks
+    [ "$failures" -eq 0 ] || exit 1
+    echo "health: ok"
+}
+
+main

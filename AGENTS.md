@@ -527,6 +527,34 @@ firmware → shim → systemd-boot → UKI (signed; kernel + initrd + cmdline + 
               systemd-sysext → merge /usr extensions
 ```
 
+### A boot is blessed only after the health check
+
+`systemd-bless-boot` marks the booted UKI good once `boot-complete.target` is
+reached. `boot-complete.target.d/10-myosi.conf` makes that target require
+`myosi-health.service`, so an image that boots but does not work stays on
+trial and sd-boot returns to the previous one when its tries run out.
+
+- `health-check` has the base checks built in (sealed verified root, state on
+  the data pool from the right subvolumes, `/etc` overlay, `esp-check`,
+  SELinux enforcing) and then runs every executable in
+  `/usr/lib/myosi/health.d` and `/etc/myosi/health.d`.
+- **A false failure costs a release**: three boots later every host is back on
+  the old image. A base check must hold on every supported host, a check
+  shipped by a sysext on every host that enables it, and none may depend on
+  the network. A check that cannot be carried out fails; do not turn "could
+  not find out" into a pass.
+- The first check added to the image's `health.d` needs a boot test before a
+  release; the first-boot qemu test asserts `health-check` passes.
+- `health-failed` restarts only a host that opted in
+  (`/etc/myosi/reboot-when-unhealthy`) and only while `LoaderBootCountPath`
+  exists, so a blessed image is never restarted by it.
+- `systemd-sysupdate.timer`, when an operator enables it, calls sysupdate
+  directly and bypasses `myosi update`: no `esp-check`, no vacuum, no unpin.
+  The health check on the next boot still runs `esp-check`.
+- `rollback` chooses by version among `/efi/EFI/Linux/<IMAGE_ID>_*.efi` and
+  skips entries with no tries left and entries newer than the running image.
+  `update` releases a pinned default only when the set of boot images changed.
+
 ### Modern-kernel sysctl + module ordering
 
 `/usr/lib/sysctl.d/50-myosi-performance.conf` is tuned for current
