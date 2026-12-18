@@ -555,6 +555,29 @@ trial and sd-boot returns to the previous one when its tries run out.
   skips entries with no tries left and entries newer than the running image.
   `update` releases a pinned default only when the set of boot images changed.
 
+### Sealing the data volume
+
+`data-seal` replaces the public bootstrap key with a TPM2 slot (or a
+passphrase) and a recovery key. The invariants its test pins:
+
+- The device comes from `data-device`: the LUKS2 device behind the mapping
+  `/var` is mounted from. Never `by-partlabel/data-luks`, which a second
+  myosi disk also carries.
+- `bootstrap-key-state` answers `slot N` or `retired`, and `retired` only on
+  cryptsetup's "no key available" status (2). Any other failure is an error:
+  an unreadable device must never read as sealed. It runs with
+  `--disable-external-tokens`, or a TPM2 token would answer for the key file.
+- A bootstrap slot is removed only after the new unlock method and the
+  recovery key were each proven to open the volume through their own slot,
+  and never when it is one of those two slots.
+- Secrets are read with `IFS= read -r -s`: without `IFS=` the shell trims the
+  passphrase and another one than the owner typed is enrolled.
+- The TPM2 policy is PCR 7+14 because the UKI carries no signed PCR policy
+  (`SignExpectedPcr=no`). With one, `--tpm2-public-key-pcrs=11` would survive
+  firmware updates; that is a separate decision.
+- `security-check` and `update` ask `data-seal --check`; they do not test the
+  key themselves.
+
 ### Modern-kernel sysctl + module ordering
 
 `/usr/lib/sysctl.d/50-myosi-performance.conf` is tuned for current

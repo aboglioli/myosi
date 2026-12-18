@@ -22,8 +22,6 @@ LIBEXEC=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
 
 readonly USAGE='usage: myosi update [--refresh] [--tag TAG] [VERSION]'
 readonly TAG_PATTERN='^[0-9]{4}(\.[0-9]{2}){2}(\.[0-9]{2})?$'
-readonly LUKS_DEVICE=/dev/disk/by-partlabel/data-luks
-readonly BOOTSTRAP_KEY=/usr/share/myosi/keys/data.key
 readonly ENTRY_DIR=${ENTRY_DIR:-/efi/EFI/Linux}
 
 usage_error() {
@@ -31,11 +29,11 @@ usage_error() {
     exit 2
 }
 
-warn_if_bootstrap_key_opens() {
-    [ -e "$LUKS_DEVICE" ] || return 0
-    if cryptsetup luksOpen --test-passphrase --key-file "$BOOTSTRAP_KEY" "$LUKS_DEVICE" >/dev/null 2>&1; then
-        echo "WARNING: $LUKS_DEVICE still unlocks with the public bootstrap key." >&2
-        echo "         Run 'myosi security-check' and finalize the host (README 3d)." >&2
+warn_unless_sealed() {
+    local report
+    if ! report=$("$LIBEXEC/data-seal" --check 2>&1); then
+        echo "WARNING: the data volume is not sealed: ${report#myosi: }" >&2
+        echo "         See 'myosi security-check'." >&2
     fi
 }
 
@@ -93,7 +91,7 @@ main() {
     # The UKI goes to /efi. Written to another disk's ESP it would be reported
     # as installed while the machine keeps booting the old one.
     "$LIBEXEC/esp-check"
-    warn_if_bootstrap_key_opens
+    warn_unless_sealed
 
     # An interrupted or refused download leaves its slot half written, and
     # sysupdate then refuses every retry. This removes only such leftovers:
