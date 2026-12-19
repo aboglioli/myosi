@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Generates /efi from the EFI system partition this system was booted from.
+# The boot loader reports the PARTUUID of the partition it was loaded from, so
+# two attached disks with the same partition labels are told apart. A disk
+# cloned block for block keeps the same PARTUUID; esp-check catches that case
+# by comparing disks. Without the report nothing is mounted, and the update
+# tools refuse to write to the ESP.
+#
+# An explicit mount because systemd-gpt-auto-generator is off after
+# switch_root: without one, bootctl, the boot random seed and the UKI
+# transfer of an update would all hit the read-only /efi of the image.
+#
+# Usage: myosi-esp-mount <generator-directory>
+# Environment: LOADER_PARTITION_VARIABLE (the efivarfs file to read, for tests)
+
+set -euo pipefail
+
+# shellcheck source=mkosi.extra/usr/libexec/myosi/efi-constants.sh
+source "${BASH_SOURCE[0]%/*}/../../../libexec/myosi/efi-constants.sh"
+readonly LOADER_PARTITION_VARIABLE=${LOADER_PARTITION_VARIABLE:-$EFI_LOADER_PARTITION}
+
+main() {
+    local output=${1:?usage: myosi-esp-mount <generator-directory>} uuid
+    [ -r "$LOADER_PARTITION_VARIABLE" ] || exit 0
+    # Four attribute bytes, then the identifier as UTF-16.
+    uuid=$(tail -c +5 "$LOADER_PARTITION_VARIABLE" | tr -d '\0' | tr 'A-F' 'a-f')
+    [[ $uuid =~ $EFI_PARTUUID_PATTERN ]] || exit 0
+
+    mkdir -p "$output/local-fs.target.wants"
+    # umask=0077: only root reads the ESP (boot secrets, random seed).
+    cat > "$output/efi.mount" <<UNIT
+[Unit]
+Description=EFI system partition this system booted from
+Documentation=https://github.com/aboglioli/myosi/blob/main/README.md
+Before=local-fs.target
+
+[Mount]
+What=/dev/disk/by-partuuid/$uuid
+Where=/efi
+Type=vfat
+Options=umask=0077,shortname=winnt,discard,noatime
+UNIT
+    ln -sf ../efi.mount "$output/local-fs.target.wants/efi.mount"
+}
+
+main "$@"

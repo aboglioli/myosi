@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Fails unless /efi is the EFI system partition this system was booted from. With two installed disks
+# attached, or a disk cloned from another, a partition label cannot tell the ESPs apart, and an update
+# written to the wrong one is reported as a success while the machine keeps booting the old image.
+#
+# The boot loader reports the PARTUUID of the partition it was loaded from; /efi must be that one. A clone
+# carries the same PARTUUIDs, so the identifier must also be unique among the attached disks, and /efi
+# must be on the disk that holds the running root, whose partition is named after the root hash on the
+# kernel command line. Everything that writes to the ESP runs this first.
+#
+# Usage: esp-check
+# Environment: LOADER_PARTITION_VARIABLE, COMMAND_LINE_FILE (default /proc/cmdline)
+
+set -euo pipefail
+shopt -s inherit_errexit
+
+# shellcheck source=mkosi.extra/usr/libexec/myosi/efi-constants.sh
+source "${BASH_SOURCE[0]%/*}/efi-constants.sh"
+readonly LOADER_PARTITION_VARIABLE=${LOADER_PARTITION_VARIABLE:-$EFI_LOADER_PARTITION}
+readonly COMMAND_LINE_FILE=${COMMAND_LINE_FILE:-/proc/cmdline}
+
+die() {
+    echo "myosi: $*" >&2
+    exit 1
+}
+
+booted_root_partuuid() {
+    local word hash=
+    local -a words
+    read -ra words < "$COMMAND_LINE_FILE"
+    for word in "${words[@]}"; do
+        case $word in roothash=*) hash=${word#roothash=} ;; esac
+    done
+    [[ $hash =~ ^[0-9a-f]{64}$ ]] || die "no root hash on the kernel command line"
+    echo "${hash:0:8}-${hash:8:4}-${hash:12:4}-${hash:16:4}-${hash:20:12}"
+}
+
+# the_partition <partuuid> <description>: the one device with that PARTUUID; refuses none or several.
+the_partition() {
+    local wanted=$1 description=$2 table path partuuid
+    local -a found=()
+    table=$(lsblk --raw --noheadings --paths --output PATH,PARTUUID) || die "cannot list the partitions"
+    while read -r path partuuid; do
+        [ "${partuuid,,}" != "$wanted" ] || found+=("$path")
+    done <<< "$table"
+    [ "${#found[@]}" -ne 0 ] || die "$description ($wanted) is not attached"
+    [ "${#found[@]}" -eq 1 ] || die "${found[*]} all claim to be $description: detach the cloned disk"
+    echo "${found[0]}"
+}
+
+disk_of() {
+    local disk
+    disk=$(lsblk --nodeps --noheadings --paths --output PKNAME "$1") || die "cannot find the disk of $1"
+    disk=${disk//[[:space:]]/}
+    [ -n "$disk" ] || die "cannot find the disk of $1"
+    echo "$disk"
+}
+
+main() {
+    local booted source esp root
+    mountpoint --quiet /efi || die "/efi is not mounted"
+    [ -r "$LOADER_PARTITION_VARIABLE" ] || die "the boot loader did not report which partition it was loaded from; not touching /efi"
+    booted=$(tail -c +5 "$LOADER_PARTITION_VARIABLE" | tr -d '\0' | tr 'A-F' 'a-f')
+    [[ $booted =~ $EFI_PARTUUID_PATTERN ]] || die "the boot loader reported no usable partition identifier"
+    esp=$(the_partition "$booted" "the partition this system booted from")
+    source=$(findmnt --noheadings --output SOURCE /efi) || die "cannot find what is mounted on /efi"
+    [ "$(realpath -- "$source")" = "$(realpath -- "$esp")" ] || die "/efi ($source) is not the partition this system booted from ($esp)"
+    root=$(the_partition "$(booted_root_partuuid)" "the running root")
+    [ "$(disk_of "$esp")" = "$(disk_of "$root")" ] || die "/efi ($esp) is not on the disk of the running root ($root)"
+}
+
+main

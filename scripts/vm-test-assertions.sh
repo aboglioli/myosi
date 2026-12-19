@@ -159,6 +159,12 @@ else
     bad "myosi bridge-status dispatches" "$(printf '%s' "$BRIDGE_OUT" | head -1)"
 fi
 
+echo "== boot partition =="
+# /efi comes from a generator that reads the boot loader's report; a missing
+# mount here means the generator wrote nothing and updates have no ESP.
+check "/efi is the partition this system booted from" "yes" \
+    "$(/usr/libexec/myosi/esp-check >/dev/null 2>&1 && echo yes || echo no)"
+
 echo "== security finalization =="
 # The bootstrap LUKS key must live only in the verity root / initrd. A copy
 # on the ESP is readable offline by anyone holding the disk, and no runtime

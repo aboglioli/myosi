@@ -201,12 +201,19 @@ Short lessons from recent work, so they are not rediscovered.
 
 **Known hazards and past regressions**
 
-- **ESP label collision (open).** `efi.mount` binds `/dev/disk/by-partlabel/esp`
-  and every myosi disk carries that label. With two myosi disks attached (for
-  example an installer USB), `/efi` can mount the ESP of a disk the system did
-  not boot from. `sysupdate` then writes the new UKI there, reports success and
-  the machine keeps booting the old one. A fix would bind the mount to the boot
-  ESP's PARTUUID. Until then the README tells users to detach installer media.
+- **The ESP is found by what booted, never by label.** Every myosi disk
+  carries a partition labelled `esp`, so a static `efi.mount` on that label
+  could mount the ESP of a disk the system did not boot from; `sysupdate` then
+  wrote the new UKI there, reported success and the machine kept booting the
+  old one. The `myosi-esp-mount` generator now writes `efi.mount` from
+  `LoaderDevicePartUUID`, the PARTUUID the boot loader reports for the
+  partition it was loaded from, and writes nothing without that report.
+  `esp-check` is the gate for every writer: `/efi` must be that partition, the
+  PARTUUID must be unique among attached disks (a clone carries the same
+  ones), and it must sit on the disk of the running root, whose PARTUUID is
+  the first 128 bits of `roothash=`. Call it before anything that writes to
+  `/efi`. Do not add `efi.mount` back to a preset or reintroduce a label
+  lookup for the ESP.
 - **Mount experiments** run under `unshare -m` with a guard that refuses to
   proceed when `/proc/self/ns/mnt` equals `/proc/1/ns/mnt`, against a loopback
   filesystem and a fake sysroot, never real paths. A stray `umount /etc` leaves
