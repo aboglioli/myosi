@@ -130,8 +130,13 @@ unlock_one() {
         return 0
     fi
 
+    # Without token plugins: with them cryptsetup opens the volume through an
+    # enrolled TPM2 token before it looks at the key file, the test passes for
+    # a key that opens nothing, and the attach below then asks for a
+    # passphrase on a host that should unlock unattended.
     if [ -r "$KEY_FILE" ] && \
-        cryptsetup luksOpen --test-passphrase --key-file "$KEY_FILE" "$dev" >/dev/null 2>&1; then
+        cryptsetup luksOpen --test-passphrase --disable-external-tokens \
+            --key-file "$KEY_FILE" "$dev" >/dev/null 2>&1; then
         echo "data-attach: unlocking $name via key-file"
         systemd-cryptsetup attach "$name" "$dev" "$KEY_FILE" discard
         return 0

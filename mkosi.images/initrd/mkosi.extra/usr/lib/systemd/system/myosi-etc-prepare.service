@@ -4,7 +4,7 @@ Documentation=https://github.com/aboglioli/myosi/blob/main/README.md
 DefaultDependencies=no
 # See myosi-data-attach.service for the full dependency rationale.
 IgnoreOnIsolate=yes
-OnFailure=emergency.target
+OnFailure=myosi-boot-failed.service emergency.target
 After=sysroot-.etc.mount
 Wants=sysroot-.etc.mount
 Before=sysroot-etc.mount initrd.target initrd-switch-root.target

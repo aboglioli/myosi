@@ -5,7 +5,7 @@ DefaultDependencies=no
 # Dependency rationale: see myosi-data-attach.service — same rules for
 # every unit in the /etc chain.
 IgnoreOnIsolate=yes
-OnFailure=emergency.target
+OnFailure=myosi-boot-failed.service emergency.target
 After=myosi-data-attach.service
 Wants=myosi-data-attach.service
 Before=myosi-etc-prepare.service initrd.target initrd-switch-root.target

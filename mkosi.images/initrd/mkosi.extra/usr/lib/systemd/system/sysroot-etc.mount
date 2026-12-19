@@ -8,7 +8,7 @@ DefaultDependencies=no
 # the pivot, and without it this mount is stopped and pid 1 switches root
 # into an empty /etc.
 IgnoreOnIsolate=yes
-OnFailure=emergency.target
+OnFailure=myosi-boot-failed.service emergency.target
 After=myosi-etc-prepare.service
 Wants=myosi-etc-prepare.service
 Before=initrd.target initrd-switch-root.target
