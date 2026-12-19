@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Runs when the boot health check failed. The boot is then not marked as good, and the boot loader falls
+# back to the previous image once the attempts of this one are used up; but nothing restarts the machine,
+# so a host nobody watches would stay on the unhealthy image.
+#
+# A host opts in to an unattended restart by creating /etc/myosi/reboot-when-unhealthy. The restart happens
+# only while the booted image is still on trial, so it ends by itself: either an attempt comes up healthy,
+# or the attempts run out and the previous image, which is not on trial, boots and is never restarted from
+# here. The delay leaves time to log in and stop it: systemctl stop myosi-health-failed.service
+#
+# Usage: health-failed
+# Environment: OPT_IN_FILE, TRIAL_VARIABLE (paths), REBOOT_DELAY_SECONDS (default 300)
+
+set -euo pipefail
+
+# shellcheck source=mkosi.extra/usr/libexec/myosi/efi-constants.sh
+source "${BASH_SOURCE[0]%/*}/efi-constants.sh"
+readonly OPT_IN_FILE=${OPT_IN_FILE:-/etc/myosi/reboot-when-unhealthy}
+readonly TRIAL_VARIABLE=${TRIAL_VARIABLE:-$EFI_BOOT_COUNT_PATH}
+readonly REBOOT_DELAY_SECONDS=${REBOOT_DELAY_SECONDS:-300}
+
+main() {
+    echo "myosi: the health check failed, so this boot is not marked as good. See: journalctl -b -u myosi-health.service"
+    if [ ! -e "$TRIAL_VARIABLE" ]; then
+        echo "myosi: this image is not on trial; it keeps running and is not restarted."
+        return
+    fi
+    if [ ! -e "$OPT_IN_FILE" ]; then
+        echo "myosi: restart to try again; after the last attempt the boot loader returns to the previous image."
+        return
+    fi
+    echo "myosi: restarting in ${REBOOT_DELAY_SECONDS}s to use the next boot attempt. Stop it with: systemctl stop myosi-health-failed.service"
+    sleep "$REBOOT_DELAY_SECONDS"
+    systemctl reboot
+}
+
+main

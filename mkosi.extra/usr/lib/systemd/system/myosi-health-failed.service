@@ -1,0 +1,7 @@
+[Unit]
+Description=Report an unhealthy boot and restart a host that opted in
+
+[Service]
+Type=exec
+StandardOutput=journal+console
+ExecStart=/usr/libexec/myosi/health-failed

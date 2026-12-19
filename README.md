@@ -2191,6 +2191,49 @@ Under the hood, `myosi update` is a thin wrapper over the native mechanism:
 
 The boot loader follows the image one boot later. sysupdate never touches sd-boot, so `systemd-boot-update.service` (preset-enabled) runs `bootctl --graceful update` early on every boot: when the booted image's signed `/usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed` is newer than what the ESP holds, it replaces `EFI/systemd/systemd-bootx64.efi` and shim's second stage `EFI/BOOT/grubx64.EFI`, and leaves shim (`BOOTX64.EFI`) and MokManager alone. It never downgrades, so booting the previous slot keeps the newer loader. The loader has no A/B copy: a broken sd-boot needs the USB installer. To update without waiting for a reboot, run `sudo bootctl update`. To check, compare `bootctl status`'s "Current Boot Loader" with the image's `systemd-boot` package version.
 
+### A boot is good only when it is healthy
+
+A freshly installed image gets three boot attempts. An attempt counts as good
+only when `myosi-health.service` passes; until then the image stays on trial,
+and when the attempts run out the boot loader returns to the previous image
+and its sysexts. The checks:
+
+- the root is the read-only sealed image on a verified dm-verity device;
+- `/var`, `/home`, `/srv` and the `/etc` layers are mounted read-write from
+  the unlocked data pool, each from its own subvolume, and `/etc` is the
+  overlay of the image and this host;
+- `/efi` is the partition the system booted from, and is writable;
+- SELinux enforces;
+- every executable in `/usr/lib/myosi/health.d` and `/etc/myosi/health.d`
+  exits 0. Put a host's own requirement there, for example "the service this
+  machine exists for answers locally". A check has 60 seconds and must not
+  depend on a remote service.
+
+```bash
+sudo myosi health                              # run the same checks now; reports only
+journalctl -b -u myosi-health.service          # why a boot was not marked good
+```
+
+An unhealthy boot is reported on the console and keeps running. Nothing
+restarts it, so a machine nobody watches would stay on the unhealthy image.
+Such a host opts in with `sudo touch /etc/myosi/reboot-when-unhealthy`: it
+then restarts after five minutes, and only while the image is on trial, so the
+loop ends by itself — an attempt comes up healthy, or the previous image boots
+and is never restarted from there. Stop a pending restart with
+`sudo systemctl stop myosi-health-failed.service`.
+
+### Going back to the previous image
+
+```bash
+sudo myosi rollback           # boot the previous image once
+sudo myosi rollback pin       # keep booting it until the next update
+sudo myosi rollback unpin     # boot the newest good image again
+```
+
+The previous image is the newest one older than the running image whose boot
+attempts are not used up. `myosi update` releases a pin once it has installed
+a new image. The boot menu still works for the same purpose.
+
 Automatic updates: the stock `systemd-sysupdate.timer` can drive the same definitions unattended — enable it per host with `systemctl enable --now systemd-sysupdate.timer` (reboot remains manual).
 
 ## Filesystem maintenance (LUKS + btrfs, two nesting levels)
@@ -2881,6 +2924,8 @@ sudo myosi extension-disable  NAME             # disable a sysext feature
 sudo myosi extension-list                      # installed + active sysext
 sudo myosi update                              # stage base + sysexts + machines (systemd-sysupdate)
 sudo myosi update --refresh                    # …plus live sysext refresh
+sudo myosi rollback [pin|unpin]                # boot the previous image once, or pin/unpin it
+sudo myosi health                              # the checks that mark a boot good
 sudo myosi status                              # update + sysext state
 sudo myosi vacuum                              # remove old generations
 sudo myosi security-check                      # LUKS, password and /etc finalization

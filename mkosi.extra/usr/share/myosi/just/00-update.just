@@ -14,6 +14,16 @@
 update *args:
     @/usr/libexec/myosi/update "$@"
 
+# Boot the previous image: once (default), `pin` it as the default, or `unpin`.
+[group('update')]
+rollback *action:
+    @/usr/libexec/myosi/rollback "$@"
+
+# Run the checks that decide whether a boot is marked good. Reports only.
+[group('update')]
+health:
+    @/usr/libexec/myosi/health-check
+
 # ------- status ----------------------------------------------------
 
 [group('update')]

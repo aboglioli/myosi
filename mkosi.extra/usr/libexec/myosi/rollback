@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Boots the newest image older than the running one.
+#
+# Usage: rollback [pin|unpin]
+#   (none)  boot the previous image once; the next boot returns to the default
+#   pin     make the previous image the default until the next update or `rollback unpin`
+#   unpin   remove a pinned default, so the newest good image boots again
+#
+# Entries are chosen by version, never by file order. An entry whose boot attempts are used up is skipped,
+# and so is any entry newer than the running image, such as an update waiting for its first boot. The
+# sysexts follow the image: sysext-select merges the versions that match whichever image boots.
+#
+# Environment: ENTRY_DIR (default /efi/EFI/Linux), OS_RELEASE (default /usr/lib/os-release)
+
+set -euo pipefail
+
+readonly ENTRY_DIR=${ENTRY_DIR:-/efi/EFI/Linux}
+readonly OS_RELEASE=${OS_RELEASE:-/usr/lib/os-release}
+
+die() {
+    echo "myosi: $*" >&2
+    exit 1
+}
+
+running_version() {
+    # shellcheck source=/dev/null
+    (. "$OS_RELEASE" && echo "$IMAGE_VERSION")
+}
+
+# entry_versions: "<version> <entry id>" for every usable entry. The boot loader names an entry after its
+# file without the boot counter, which it rewrites at every boot.
+ENTRY_PREFIX=
+entry_versions() {
+    local file name version
+    for file in "$ENTRY_DIR"/"${ENTRY_PREFIX}"_*.efi; do
+        [ -e "$file" ] || continue
+        name=$(basename "$file" .efi)
+        [[ $name =~ \+0(-[0-9]+)?$ ]] && continue
+        name=${name%%+*}
+        version=${name#"${ENTRY_PREFIX}_"}
+        version=${version%_*}
+        echo "$version $name.efi"
+    done
+}
+
+previous_entry() {
+    local running=$1 version file
+    while read -r version file; do
+        if [ "$version" = "$running" ] || [ "$(printf '%s\n%s\n' "$version" "$running" | sort -V | head -n1)" != "$version" ]; then continue; fi
+        echo "$version $file"
+    done < <(entry_versions) | sort -V | tail -n1
+}
+
+main() {
+    local action=${1:-once} running previous id
+    # shellcheck source=/dev/null
+    ENTRY_PREFIX=$(. "$OS_RELEASE" && echo "$IMAGE_ID")
+    [ "$#" -le 1 ] || die "usage: rollback [pin|unpin]"
+    case $action in once | pin | unpin) ;; *) die "usage: rollback [pin|unpin]" ;; esac
+    [ "$EUID" -eq 0 ] || [ -n "${MYOSI_ALLOW_NON_ROOT:-}" ] || die "run as root"
+    "$(dirname "$0")/esp-check"
+    case $action in
+        unpin)
+            bootctl set-default ""
+            echo "The default boot entry is the newest good image again."
+            return
+            ;;
+    esac
+
+    running=$(running_version)
+    previous=$(previous_entry "$running")
+    [ -n "$previous" ] || die "no older image on the ESP"
+    id=${previous#* }
+    if [ "$action" = pin ]; then
+        bootctl set-default "$id"
+        echo "$id is the default until the next update or 'myosi rollback unpin'."
+    else
+        bootctl set-oneshot "$id"
+        echo "The next boot runs $id; later boots return to the default."
+    fi
+}
+
+main "$@"

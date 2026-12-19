@@ -1,0 +1,11 @@
+[Unit]
+Description=Check that this boot is good before it is marked successful
+DefaultDependencies=no
+After=local-fs.target multi-user.target
+Before=boot-complete.target
+OnFailure=myosi-health-failed.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/myosi/health-check
