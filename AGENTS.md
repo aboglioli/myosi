@@ -233,7 +233,12 @@ Short lessons from recent work, so they are not rediscovered.
   why the desktop logs in through greetd on tty1 instead of starting niri from a
   kmscon shell. Do not go back to launching the compositor from kmscon.
 - **Host bridge.** One `br0` per host enslaving the NIC, shared by libvirt,
-  podman and Incus (`myosi bridge-create`, in the base). Routed/NAT subnets lose
+  podman and Incus (`myosi bridge-create`, in the base). The change runs
+  under a NetworkManager checkpoint (`CheckpointCreate` with a rollback
+  timeout, destroyed only once the addresses and default routes are back),
+  so a lost SSH session cannot strand a headless host; keep any new network
+  change inside one. Profiles are tracked by UUID in
+  `/var/lib/myosi/bridge-<name>.uplink`, never by name. Routed/NAT subnets lose
   mDNS discovery and add latency for streaming workloads. macvlan cannot sit on
   a bridge slave (`Device or resource busy`) and keeps host-to-guest isolation,
   so it stays an option only for hosts without a bridge.

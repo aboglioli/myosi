@@ -1,187 +1,203 @@
 #!/usr/bin/env bash
+# The LAN bridge of the host: guests attached to it (libvirt, podman, incus)
+# are peers on the physical LAN. It lives in the base image because a
+# containers-only host wants the same link.
 #
-# LAN bridge management. Guests attached to the bridge — libvirt, podman,
-# incus — are peers on the physical LAN. Lives in the base image because a
-# containers-only host wants the same link. Idempotent.
-
+# The change runs under a NetworkManager checkpoint: when the addresses and
+# default routes of the uplink do not come back on the bridge in time, or the
+# session that ran this dies with the link, NetworkManager restores the
+# previous state by itself. Static addressing of the uplink is copied to the
+# bridge. The profiles are recorded by UUID, and delete removes exactly those.
+#
+# Usage: bridge-setup create|delete|status [--name=br0] [--iface=<uplink>]
+#   --iface defaults to the interface of the IPv4 default route
+# Environment: STATE_DIR (default /var/lib/myosi), UPLINK_TIMEOUT (seconds, default 40)
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")" && pwd)"
-. "${SCRIPT_DIR}/lib.sh"
+LIBEXEC=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+# shellcheck source=mkosi.extra/usr/libexec/myosi/lib.sh
+. "$LIBEXEC/lib.sh"
 
-BRIDGE=br0
-IFACE=""
-VERB=""
+readonly STATE_DIR=${STATE_DIR:-/var/lib/myosi}
+readonly UPLINK_TIMEOUT=${UPLINK_TIMEOUT:-40}
+readonly NM=org.freedesktop.NetworkManager
+readonly NM_PATH=/org/freedesktop/NetworkManager
+# Set by main from the arguments.
+bridge=br0
+iface=
+state=
+# Set by begin_change.
+checkpoint=
+# The addresses and default routes that must return, set by remember_link and read by wait_for_link.
+expected=
+default4=
+default6=
 
-usage() {
-    cat >&2 <<'EOF'
-Usage: /usr/libexec/myosi/bridge-setup <create|status|delete> [options]
+die() { echo "myosi: $*" >&2; exit 1; }
 
-  create   Create the bridge and enslave a physical iface.
-  status   Report the bridge, its slaves, and its address.
-  delete   Remove the bridge and return the iface to a plain connection.
-
-Options:
-  --iface=<iface>   Physical iface to enslave. Default: default route.
-  --name=<bridge>   Bridge name. Default: br0.
-EOF
+check_name() {
+    [[ $1 =~ ^[[:alnum:]_][[:alnum:]_.-]{0,14}$ ]] || die "invalid interface name: $1"
 }
 
-for arg in "$@"; do
-    case "$arg" in
-        create|status|delete) VERB="$arg" ;;
-        --iface=*)  IFACE="${arg#*=}" ;;
-        --name=*)   BRIDGE="${arg#*=}" ;;
-        -h|--help)  usage; exit 0 ;;
-        *) echo "ERROR: unknown arg: $arg" >&2; usage; exit 2 ;;
-    esac
-done
-
-if [ -z "$VERB" ]; then
-    usage
-    exit 2
-fi
-
-validate_name "$BRIDGE" bridge
-
-# Single-pass awk, no `exit`: an early exit SIGPIPEs the writer under pipefail.
-detect_iface() {
-    ip -4 route show default 2>/dev/null | awk '!f {print $5; f=1}' || true
+# Roll back on command failure; the independent timeout also covers session loss.
+checkpoint_call() {
+    busctl call "$NM" "$NM_PATH" "$NM" "$1" o "$checkpoint" >/dev/null
 }
 
-active_connection() {
-    nmcli -t -f NAME,DEVICE con show --active 2>/dev/null \
-        | awk -F: -v d="$1" '$2 == d && !f {print $1; f=1}' || true
+begin_change() {
+    local reply
+    # Delete new profiles and disconnect newly created devices on rollback.
+    reply=$(busctl call "$NM" "$NM_PATH" "$NM" CheckpointCreate aouu 0 "$((UPLINK_TIMEOUT + 60))" 6) \
+        || die 'cannot obtain a NetworkManager checkpoint; nothing changed'
+    [[ $reply =~ ^o\ \"(/org/freedesktop/NetworkManager/Checkpoint/[0-9]+)\"$ ]] || die 'no checkpoint returned'
+    checkpoint=${BASH_REMATCH[1]}
+    trap 'checkpoint_call CheckpointRollback || echo "Check NetworkManager rollback status" >&2' EXIT
 }
 
-bridge_slaves() {
-    find "/sys/class/net/$BRIDGE/brif" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null || true
-}
-
-do_status() {
-    if ! ip link show "$BRIDGE" >/dev/null 2>&1; then
-        echo "Bridge $BRIDGE does not exist."
-        echo "Create it with: sudo myosi bridge-create"
-        return 0
-    fi
-
-    echo "Bridge:  $BRIDGE"
-    local slaves
-    slaves=$(bridge_slaves | paste -sd' ' -)
-    echo "Slaves:  ${slaves:-<none — the bridge has no uplink>}"
-    ip -br addr show "$BRIDGE"
-
-    if [ -z "$slaves" ]; then
-        echo
-        echo "WARN: $BRIDGE has no enslaved iface — attached guests reach nothing." >&2
-    fi
-
-    # libvirt loads br_netfilter, which pushes bridged frames through nftables.
-    local nf=/proc/sys/net/bridge/bridge-nf-call-iptables
-    if [ -r "$nf" ] && [ "$(cat "$nf")" != 0 ]; then
-        echo
-        echo "WARN: bridge-nf-call-iptables=1 — bridged frames traverse nftables." >&2
-        echo "      Set it to 0 if attached guests lose traffic to the LAN." >&2
-    fi
-}
-
-do_create() {
-    if ip link show "$BRIDGE" >/dev/null 2>&1; then
-        # Report it instead of just accepting it: an existing bridge with no
-        # slave reaches nothing, and neither do guests attached to it.
-        echo "Bridge $BRIDGE already exists."
-        do_status
-        return 0
-    fi
-
-    if [ -z "$IFACE" ]; then
-        IFACE=$(detect_iface)
-    fi
-    if [ -z "$IFACE" ] || ! ip link show "$IFACE" >/dev/null 2>&1; then
-        echo "ERROR: no usable iface (got '${IFACE:-none}'). Pass --iface=." >&2
-        ip -br link | awk '$1 != "lo" {print "  " $1}' >&2
-        exit 3
-    fi
-    # A station-mode 802.11 link drops frames whose source MAC is not its own.
-    if [ -e "/sys/class/net/$IFACE/wireless" ] || [ -e "/sys/class/net/$IFACE/phy80211" ]; then
-        echo "ERROR: $IFACE is wireless; a WiFi station cannot be bridged." >&2
-        exit 3
-    fi
-
-    # Inherit the slave's MAC so the host keeps its DHCP reservation.
-    local mac old
-    mac=$(cat "/sys/class/net/$IFACE/address")
-    old=$(active_connection "$IFACE")
-
-    if [ -n "${SSH_CONNECTION:-}" ]; then
-        echo "NOTE: over SSH — $IFACE drops for 5-30 s while $BRIDGE takes over."
-    fi
-
-    # A failure past here leaves a headless host with no way back in.
-    restore() {
-        nmcli con delete "$BRIDGE" "$BRIDGE-$IFACE" >/dev/null 2>&1 || true
-        [ -n "$old" ] && nmcli con up "$old" >/dev/null 2>&1 || true
-    }
-    trap restore EXIT
-
-    echo "Creating $BRIDGE with $IFACE as slave..."
-    # autoconnect-slaves: without it `nmcli con up $BRIDGE` activates the
-    # master alone, leaving a bridge holding the host's IP and no uplink.
-    nmcli con add type bridge ifname "$BRIDGE" con-name "$BRIDGE" \
-        bridge.stp no bridge.mac-address "$mac" \
-        connection.autoconnect-slaves yes \
-        ipv4.method auto ipv6.method auto
-    nmcli con add type ethernet ifname "$IFACE" master "$BRIDGE" con-name "$BRIDGE-$IFACE"
-    [ -n "$old" ] && nmcli con down "$old" >/dev/null 2>&1 || true
-    nmcli con up "$BRIDGE"
-    nmcli con up "$BRIDGE-$IFACE"
-
+commit_change() {
+    checkpoint_call CheckpointDestroy || die 'checkpoint expired or commit failed; check NetworkManager'
     trap - EXIT
-    ip -br addr show "$BRIDGE"
 }
 
-do_delete() {
-    local profiles
-    profiles=$(nmcli -t -f NAME con show 2>/dev/null) || profiles=
-    if ! grep -qx "$BRIDGE" <<< "$profiles"; then
-        echo "No NetworkManager connection named $BRIDGE — nothing to delete."
-        return 0
-    fi
-
-    # Read the slave first — the brif dir goes away with the bridge connection.
-    local slave
-    slave=$(bridge_slaves | awk '!f {print; f=1}')
-
-    if [ -n "${SSH_CONNECTION:-}" ]; then
-        echo "NOTE: over SSH — the link drops while ${slave:-the iface} takes the address back."
-    fi
-
-    echo "Deleting $BRIDGE..."
-    nmcli con delete "$BRIDGE" >/dev/null 2>&1 || true
-    nmcli con delete "$BRIDGE-$slave" >/dev/null 2>&1 || true
-
-    if [ -z "$slave" ]; then
-        echo "WARN: $BRIDGE had no slave; no iface to restore." >&2
-        return 0
-    fi
-
-    # Reuse an existing profile if one claims the iface; synthesize one only
-    # when nothing does, which would otherwise strand a headless host.
-    local prev
-    prev=$(nmcli -t -f NAME,DEVICE con show 2>/dev/null \
-           | awk -F: -v d="$slave" '$2 == d && !f {print $1; f=1}') || true
-    if [ -n "$prev" ]; then
-        nmcli con up "$prev"
-    else
-        nmcli con add type ethernet ifname "$slave" con-name "$slave" \
-            ipv4.method auto ipv6.method auto
-        nmcli con up "$slave"
-    fi
-    ip -br addr show "$slave"
+# Set the address and method together: a manual profile cannot exist without an address.
+copy_settings() {
+    local from=$1 to=$2 field value
+    local -a settings=()
+    for field in ipv{4,6}.{method,addresses,gateway,dns,dns-search,routes,route-metric,ignore-auto-dns,never-default}; do
+        value=$(nmcli --escape no --get-values "$field" connection show uuid "$from")
+        case $value in ''|--|-1) continue ;; esac
+        settings+=("$field" "$(paste -sd, - <<< "$value")")
+    done
+    nmcli connection modify uuid "$to" "${settings[@]}"
 }
 
-case "$VERB" in
-    status) do_status ;;
-    create) require_root; do_create ;;
-    delete) require_root; do_delete ;;
-esac
+# A new profile can change the IPv6 interface ID. Let ip match the original network
+# bits (including non-byte-aligned prefixes); a /128 still requires an exact match.
+addresses() {
+    local device=$1
+    shift
+    ip -o addr show dev "$device" scope global "$@" | awk '
+        / (temporary|tentative|dadfailed|deprecated) / { next }
+        $3 == "inet6" && / dynamic / { print "prefix", $4; next }
+        { print "exact", $4 }
+    '
+}
+
+remember_link() {
+    expected=$(addresses "$1")
+    [ -n "$expected" ] || die "no active global address on $1"
+    default4=$(ip -4 route show default dev "$1")
+    default6=$(ip -6 route show default dev "$1")
+}
+
+wait_for_link() {
+    local target=$1 current kind address candidates missing
+    SECONDS=0
+    while [ "$SECONDS" -lt "$UPLINK_TIMEOUT" ]; do
+        current=$(addresses "$target")
+        missing=no
+        while read -r kind address; do
+            if [ "$kind" = prefix ]; then
+                candidates=$(addresses "$target" to "$address")
+                grep -q '^prefix ' <<< "$candidates" || missing=yes
+            else
+                grep -Fxq -- "exact $address" <<< "$current" || missing=yes
+            fi
+        done <<< "$expected"
+        if [ "$missing" = no ] \
+            && { [ -z "$default4" ] || [ -n "$(ip -4 route show default dev "$target")" ]; } \
+            && { [ -z "$default6" ] || [ -n "$(ip -6 route show default dev "$target")" ]; }; then
+            return
+        fi
+        sleep 2
+    done
+    die "addresses or default routes missing on $target; rolling back"
+}
+
+create() {
+    local old master port mac routes
+    if ip link show "$bridge" >/dev/null 2>&1; then status; return; fi
+    [ ! -e "$state" ] || die "review existing bridge state in $state before recreating it"
+    if [ -z "$iface" ]; then
+        routes=$(ip -4 route show default)
+        iface=$(awk 'NR==1 {print $5}' <<< "$routes")
+    fi
+    check_name "$iface"
+    if [ -e "/sys/class/net/$iface/wireless" ] || [ -e "/sys/class/net/$iface/phy80211" ]; then
+        die 'WiFi station interfaces cannot be bridged'
+    fi
+    mac=$(<"/sys/class/net/$iface/address")
+    old=$(nmcli -g GENERAL.CON-UUID device show "$iface")
+    [[ $old =~ ^[0-9a-fA-F-]{36}$ ]] || die "no active profile on $iface"
+    remember_link "$iface"
+    master=$(< /proc/sys/kernel/random/uuid)
+    port=$(< /proc/sys/kernel/random/uuid)
+    begin_change
+    nmcli con add type bridge ifname "$bridge" con-name "$bridge" connection.uuid "$master" \
+        bridge.stp no bridge.mac-address "$mac" connection.autoconnect-slaves yes connection.autoconnect no
+    copy_settings "$old" "$master"
+    nmcli con add type ethernet ifname "$iface" master "$master" con-name "$bridge-$iface" \
+        connection.uuid "$port" connection.autoconnect-priority 10
+    nmcli con modify uuid "$master" connection.autoconnect yes
+    nmcli con up uuid "$master"
+    nmcli con up uuid "$port"
+    wait_for_link "$bridge"
+    printf '%s %s %s %s\n' "$old" "$master" "$port" "$iface" > "$state.pending"
+    commit_change
+    mv "$state.pending" "$state"
+}
+
+delete() {
+    local old master port slave
+    [ -f "$state" ] || die "no recorded profiles for $bridge; refusing to delete by name. A bridge this command did not create is removed with nmcli"
+    read -r old master port slave < "$state"
+    check_name "$slave"
+    [ "$(nmcli -g GENERAL.CON-UUID device show "$bridge")" = "$master" ] || die 'bridge profile changed'
+    [ "$(nmcli -g GENERAL.CON-UUID device show "$slave")" = "$port" ] || die 'port profile changed'
+    nmcli con show uuid "$old" >/dev/null || die 'original uplink profile is missing'
+    remember_link "$bridge"
+    begin_change
+    nmcli con down uuid "$master"
+    nmcli con up uuid "$old"
+    wait_for_link "$slave"
+    [ "$(nmcli -g GENERAL.CON-UUID device show "$slave")" = "$old" ] || die 'original uplink profile was not restored'
+    nmcli con delete uuid "$port" uuid "$master"
+    commit_change
+    rm "$state"
+}
+
+status() {
+    if ! ip link show "$bridge" >/dev/null 2>&1; then echo "Bridge $bridge does not exist."; return; fi
+    ip -br addr show "$bridge"
+    ip -br link show master "$bridge"
+    if [ -r /proc/sys/net/bridge/bridge-nf-call-iptables ] && [ "$(< /proc/sys/net/bridge/bridge-nf-call-iptables)" != 0 ]; then
+        echo 'WARN: bridge-nf-call-iptables=1; bridged frames traverse the firewall.'
+    fi
+}
+
+main() {
+    local verb='' arg
+    for arg in "$@"; do
+        case $arg in
+            create|delete|status) [ -z "$verb" ] || die 'choose one action'; verb=$arg ;;
+            --iface=*) iface=${arg#*=} ;;
+            --name=*) bridge=${arg#*=} ;;
+            *) die "unknown argument: $arg" ;;
+        esac
+    done
+    check_name "$bridge"
+    case $verb in
+        status) status ;;
+        create|delete)
+            require_root
+            mkdir -p "$STATE_DIR"
+            exec 9> "$STATE_DIR/bridge.lock"
+            flock 9
+            state=$STATE_DIR/bridge-$bridge.uplink
+            "$verb"
+            ;;
+        *) die 'expected create, delete or status' ;;
+    esac
+}
+
+main "$@"
