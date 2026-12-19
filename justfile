@@ -117,6 +117,7 @@ lint:
     scripts/check/check-recipes.sh
     scripts/check/check-package-operations.sh
     scripts/check/check-shell.sh
+    scripts/check/check-workflows.sh
 
 # Run every tests/*.test.sh.
 test:

@@ -82,9 +82,10 @@ sysext, mount or unit behaviour.
 ## Validating a change
 
 CI (`build.yml`) runs on PRs and only publishes on tags. Its `validate` job
-runs `just check` (shellcheck over every script, no recipe splicing a parameter
-into shell text, no postinst running a raw `dnf` package operation, and the
-tests) and parses `mkosi summary`. The full build, the release staging and the
+runs `just check` (shellcheck over every script, actionlint over the workflows
+with every action pinned to a commit, no recipe splicing a parameter into shell
+text, no postinst running a raw `dnf` package operation, and the tests) and
+parses `mkosi summary`. The full build, the release staging and the
 first-boot qemu test (`vm-test.yml`) run on release builds.
 
 ```bash
@@ -264,6 +265,24 @@ Short lessons from recent work, so they are not rediscovered.
   build when that happens.
 
 **Build and release**
+
+- A release is public only after `scripts/publish-release.sh` has compared the
+  checksum GitHub reports for every uploaded asset with the staged
+  `SHA256SUMS`. It creates a missing release as a draft, and a draft is never
+  Latest, so hosts never see a half-uploaded release. Do not go back to
+  `gh release create <tag> <files>` or to publishing before the comparison.
+- The build job refuses a tag whose commit is not on `main`.
+- `mkosi.shared/finalize-common.sh` deletes what the account tools and
+  scriptlets leave in `/etc` during the build (`passwd-`, `shadow-`, `group-`,
+  `gshadow-`, `.pwd.lock`, a `brlapi.key` generated once and therefore shared
+  by every host), and `verify-factory-etc.sh` then fails the build on any of
+  them, on a private key or SSH host key, and on a set machine-id. When it
+  fails on a new file, remove the file in the build; do not loosen the check.
+- The update manifest is not GPG-signed (`Verify=false` in the transfers).
+  Turning it on takes two releases: one that ships the public keyring in the
+  image and signs `SHA256SUMS.gpg`, and a later one that sets `Verify=true`,
+  once every host runs an image that has the keyring. Flipping both at once
+  cuts every host off from updates.
 
 - Build helpers fail loudly: prefer an assertion that a swap or install really
   happened over trusting `skip_if_unavailable`.
