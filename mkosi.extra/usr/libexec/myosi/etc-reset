@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Stops overriding one path of /etc, so it follows the image again. The
-# change shows after a reboot.
+# Queues paths of /etc to go back to the image's version at the next boot.
+# The upper layer of the overlay is not edited while the overlay is mounted:
+# the kernel promises no coherent view of it afterwards, and removing a
+# directory there empties its listing until the next boot. The initrd removes
+# the queued paths before it mounts the overlay.
 #
-# Usage: etc-reset <path>    (a path below /etc, with or without the /etc/ prefix)
+# Usage: etc-reset <path-below-/etc>...    queue; a directory resets everything below it
+#        etc-reset --list                  show what is queued
+#        etc-reset --cancel                drop the queue
 # Environment: MYOSI_ETC_LAYERS (the mounted /etc subvolume, default /.etc)
 
 set -euo pipefail
@@ -13,47 +18,66 @@ LIBEXEC=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
 
 readonly LAYERS=${MYOSI_ETC_LAYERS:-/.etc}
 readonly UPPER=$LAYERS/etc
+readonly QUEUE=$LAYERS/reset.queue
+
+die() {
+    echo "myosi: $*" >&2
+    exit 1
+}
+
+normalize() {
+    local relative=${1#/etc/}
+    relative=${relative#/}
+    [ -n "$relative" ] || die "give a path below /etc"
+    case "/$relative/" in
+        *//* | */../* | */./*) die "refusing '$1': give a path below /etc, without . or .." ;;
+    esac
+    # The queue holds one path a line.
+    [[ $relative != *$'\n'* ]] || die "refusing a path with a line break"
+    echo "$relative"
+}
+
+queue_path() {
+    local relative
+    relative=$(normalize "$1")
+    if [ ! -e "$UPPER/$relative" ] && [ ! -L "$UPPER/$relative" ]; then
+        echo "/etc/$relative is not changed on this host — it already comes from the image."
+        return
+    fi
+    if [ -f "$QUEUE" ] && grep --quiet --line-regexp --fixed-strings -- "$relative" "$QUEUE"; then
+        echo "/etc/$relative is already queued."
+        return
+    fi
+    echo "$relative" >> "$QUEUE"
+    echo "/etc/$relative will go back to the image's version at the next boot."
+}
 
 main() {
-    local path=${1:-} relative
-    if [ "$#" -ne 1 ]; then
-        echo "usage: myosi etc-reset <path>" >&2
-        exit 2
-    fi
-    require_root
+    local path
+    [ "$#" -ge 1 ] || die "usage: etc-reset <path>... | --list | --cancel"
     # Without the upper we cannot tell what is overridden, and a
     # reassuring answer would be a wrong one.
-    if [ ! -d "$UPPER" ]; then
-        echo "$UPPER is missing — /etc is not overlay-backed on this boot." >&2
-        exit 1
-    fi
-    relative=${path#/etc/}
-    case "$relative" in
-        '' | /* | *..*)
-            echo "ERROR: bad path: $path" >&2
-            exit 2
+    [ -d "$UPPER" ] || die "$UPPER is missing — /etc is not overlay-backed on this boot"
+    case $1 in
+        --list)
+            [ "$#" -eq 1 ] || die "usage: etc-reset --list"
+            [ ! -f "$QUEUE" ] || cat "$QUEUE"
+            ;;
+        --cancel)
+            [ "$#" -eq 1 ] || die "usage: etc-reset --cancel"
+            require_root
+            rm -f "$QUEUE"
+            echo "Queue cleared."
+            ;;
+        -*) die "usage: etc-reset <path>... | --list | --cancel" ;;
+        *)
+            require_root
+            for path in "$@"; do
+                queue_path "$path"
+            done
+            echo "Reboot to apply; nothing changes until then."
             ;;
     esac
-    if [ ! -e "$UPPER/$relative" ] && [ ! -L "$UPPER/$relative" ]; then
-        echo "$relative is not overridden here — it already comes from the image."
-        exit 0
-    fi
-    # Files and symlinks only. Removing a DIRECTORY from the upper of a
-    # mounted overlay breaks the merged listing of that path until the
-    # overlay is re-established: lookups by name keep working, but
-    # readdir returns nothing — which is exactly how /etc/profile.d and
-    # fonts/conf.d are consumed. Verified: only a remount restores it.
-    if [ -d "$UPPER/$relative" ] && [ ! -L "$UPPER/$relative" ]; then
-        echo "ERROR: $relative is a directory in the upper." >&2
-        echo "Reset its files individually; removing the directory itself" >&2
-        echo "would empty that path's listing until the next boot." >&2
-        exit 4
-    fi
-    rm -f -- "$UPPER/$relative"
-    echo "removed $relative from the overlay upper. Reboot to apply."
-    echo "Until then /etc/$relative may still show the old content: the kernel"
-    echo "does not promise a coherent view of an overlay whose upper was"
-    echo "edited underneath it, and only the initrd can remount /etc."
 }
 
 main "$@"

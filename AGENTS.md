@@ -441,16 +441,16 @@ yours. So the upper is the complete, exact list of local changes —
 `myosi etc-list` reads it directly, with nothing to diff and nothing to
 remember after an upgrade.
 
-**Three units, no new scripts.** Assembling `/etc` is entirely declarative:
+**Three units.** Assembling `/etc` is declarative:
 
 | Unit | Does |
 |---|---|
 | `sysroot-.etc.mount` | mounts `subvol=/etc` at `/sysroot/.etc` |
-| `myosi-etc-prepare.service` | `mkdir` the two layer dirs, stamp `etc_t` on both |
+| `myosi-etc-prepare.service` | `mkdir` the two layer dirs, apply the queued resets, stamp `etc_t` on both |
 | `sysroot-etc.mount` | mounts the overlay onto `/sysroot/etc` |
 
-The middle one is three `ExecStart=` lines, not a shell script. Its
-labelling step is not optional: overlayfs takes the merged `/etc`'s own
+The middle one is a list of `ExecStart=` lines; its only script is
+`apply-etc-reset` (below). Its labelling step is not optional: overlayfs takes the merged `/etc`'s own
 directory label from the upperdir, and files *created* in `/etc` inherit
 from it. With an unlabeled upper, `/etc` comes up `unlabeled_t` and
 everything first written at runtime — machine-id, ssh host keys,
@@ -498,10 +498,16 @@ no first-boot relabel in the picture at all.
 - Deleting a factory file leaves a whiteout, and `rm -rf` on a factory
   directory sets `trusted.overlay.opaque` — the whole factory subtree
   stays hidden even if the image later adds files to it.
-- **The upper of a mounted overlay should not be edited.** The kernel
-  makes no promise about the view until the overlay is re-established,
-  and only the initrd can re-establish `/etc`. `myosi etc-reset` and
-  `etc-prune` therefore both end with "reboot to apply".
+- **The upper of a mounted overlay is never edited.** The kernel makes no
+  promise about the view until the overlay is re-established, removing a
+  directory there empties its merged listing, and only the initrd can
+  re-establish `/etc`. `myosi etc-reset` and `etc-prune apply` therefore
+  only append paths to `/.etc/reset.queue`; `apply-etc-reset` in the initrd
+  removes them between the subvolume mount and the overlay mount. It skips
+  a path with `..` or with a symlink among its parents, keeps a path it
+  could not remove in the queue, and always exits 0: a failed reset must
+  not cost the boot. Do not add an `rm` in the upper to a command that runs
+  on the booted system.
 - `confext` is still dormant, and now overlaps more directly: a confext
   layer would stack its own overlay over this one and shadow operator
   writes. Reconciling the two still needs a design pass.
@@ -517,7 +523,8 @@ firmware → shim → systemd-boot → UKI (signed; kernel + initrd + cmdline + 
                               + unlock any data-N pool members from any disk
                               + btrfs device scan to register all pool members
            sysroot-.etc.mount    → /sysroot/.etc (btrfs subvol=/etc)
-           myosi-etc-prepare     → mkdir /.etc/{etc,.work}, stamp etc_t
+           myosi-etc-prepare     → mkdir /.etc/{etc,.work}, apply queued
+                                   /etc resets, stamp etc_t
            sysroot-etc.mount     → overlay onto /sysroot/etc
                                    lower=/usr/share/factory/etc
                                    upper=/.etc/etc  work=/.etc/.work
