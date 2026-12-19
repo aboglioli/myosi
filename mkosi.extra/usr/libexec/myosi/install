@@ -324,7 +324,7 @@ echo "             myosi user-create <you> homed 1000 wheel,video,render,input,k
 echo "             homectl passwd <you>"
 echo "         (classic instead of homed on a headless host: a plain home"
 echo "          supports linger, so rootless quadlets start at boot.)"
-echo "         Verify <you> logs in on another TTY, then: passwd -l root"
+echo "         Log in as <you> on another TTY, then from there: sudo myosi root-lock"
 echo "      3. Replace the public bootstrap key of the data volume:"
 echo "             sudo myosi data-seal                # TPM2 + recovery key"
 echo "             sudo myosi data-seal --passphrase   # no usable TPM2"

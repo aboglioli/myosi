@@ -220,8 +220,8 @@ In this order; the details are in [Post-install runbook](#step-3--post-install-r
 ```bash
 myosi user-create <you> classic 1000 wheel,video,render,input,kvm   # or: homed
 passwd <you>                      # or: homectl passwd <you>
-# log in as <you> on another TTY and check it works, only then:
-passwd -l root
+# log in as <you> on another TTY and, from there:
+sudo myosi root-lock              # as <you>: refuses unless <you> can log in and use sudo
 hostnamectl hostname <hostname>
 
 # Replace the public bootstrap key: a TPM2 slot plus a recovery key you write down.
@@ -374,7 +374,7 @@ homectl passwd <you>          # classic users: passwd <you>
 # 4. Verify you can log in as <you> on another TTY (Ctrl-Alt-F2) BEFORE
 #    the next step — locking root with no working user leaves you with
 #    only the USB installer as a way back in.
-passwd -l root
+sudo myosi root-lock              # as <you>: refuses unless <you> can log in and use sudo
 
 # 5. Name the host.
 hostnamectl hostname <hostname>
@@ -662,7 +662,8 @@ line at deactivation on a record that already reports
    **A stock image declares none**, so nothing is created: homed cannot
    rename a user later, so a generic image must not pick the name.
 4. If nothing was staged, the operator logs in at the console as `root` /
-   `changeme` and runs `myosi user-create <you> ...`, then `passwd -l root`.
+   `changeme` and runs `myosi user-create <you> ...`; `<you>` then locks root with
+   `sudo myosi root-lock`.
    See [Post-installation](#3a-post-installation--create-your-user-then-lock-root).
 5. (Optional) Operator runs `sudo loginctl enable-linger <you>`
    if they want rootless quadlets to keep running across reboots — or
@@ -682,7 +683,7 @@ line at deactivation on a record that already reports
 
 | Path | State on fresh install | Notes |
 |------|------------------------|-------|
-| `/etc/shadow` `root` | locked in the image; `systemd-firstboot` sets the bootstrap password `changeme` from `/usr/lib/credstore/passwd.hashed-password.root`, or whatever the ESP staged instead | **Console only** — sshd offers no password method. Destroy it with `passwd -l root` once your user works |
+| `/etc/shadow` `root` | locked in the image; `systemd-firstboot` sets the bootstrap password `changeme` from `/usr/lib/credstore/passwd.hashed-password.root`, or whatever the ESP staged instead | **Console only** — sshd offers no password method. Destroy it with `sudo myosi root-lock` once your user works |
 | `/etc/ssh/sshd_config.d/50-myosi.conf` | `PermitRootLogin prohibit-password`, `PasswordAuthentication no`, `AuthenticationMethods publickey` | Root SSH via publickey only. The bootstrap password is **not** remotely usable |
 | baked authorized_keys | none in the public image | Root SSH won't work until a key is shipped (overlay, `/etc` drop-in, or credential) |
 | interactive user | **none** | You create it on first boot — see [Post-installation](#3a-post-installation--create-your-user-then-lock-root) |
@@ -734,7 +735,7 @@ PASSWORD=changeme homectl activate user  # use the current user password
 # Step 4 (optional, recommended) — re-lock root so password login goes
 # back off. Root SSH-as-key still works if you've provisioned a root
 # key via any of the sshd sources.
-passwd -l root
+sudo myosi root-lock              # as <you>: refuses unless <you> can log in and use sudo
 ```
 
 Reversible — `homectl update user --storage=subvolume` shrinks back
@@ -1937,8 +1938,8 @@ At the console as `root` / `changeme`:
 ```bash
 myosi user-create <you> homed 1000 wheel,video,render,input,kvm
 homectl passwd <you>
-# log in as <you> on Ctrl-Alt-F2 and confirm it works BEFORE the next line
-passwd -l root
+# log in as <you> on Ctrl-Alt-F2 and run the next line from there
+sudo myosi root-lock              # as <you>: refuses unless <you> can log in and use sudo
 hostnamectl hostname myosi-vm
 ```
 
@@ -2590,7 +2591,7 @@ overrides the calculation.
 
 | Account | Default password | Notes |
 |---------|------------------|-------|
-| `root` | `changeme` (sha-512 hash in `/etc/shadow`) | **Console only** — sshd has no password method. Destroy with `passwd -l root` after creating your user |
+| `root` | `changeme` (sha-512 hash in `/etc/shadow`) | **Console only** — sshd has no password method. Destroy with `sudo myosi root-lock` after creating your user |
 | interactive user | **none shipped** | create your own post-install with `myosi user-create <name>` |
 
 Hashes are baked into `mkosi.extra/etc/shadow` (sha-512 + fixed salt for reproducible builds). `systemd-sysusers` preserves shipped shadow entries on first boot, so the hash survives user creation.
@@ -2600,7 +2601,7 @@ Hashes are baked into `mkosi.extra/etc/shadow` (sha-512 + fixed salt for reprodu
 **Bootstrap flow on a fresh install:**
 1. Log in at the **console** as `root` / `changeme`. (Not over SSH — sshd is publickey-only.)
 2. `myosi user-create <you> homed 1000 wheel,video,render,input,kvm` — create the real, properly-named user. See [Post-installation](#3a-post-installation--create-your-user-then-lock-root) for the parameters and why the name can't be changed later.
-3. Verify `<you>` can log in on another TTY, then `passwd -l root` to destroy the bootstrap credential.
+3. Verify `<you>` can log in on another TTY, then as `<you>` run `sudo myosi root-lock` to destroy the bootstrap credential. It refuses while no member of `wheel` with a usable password, shell and home could log in, or when someone else than such an administrator asks.
 
 The image ships exactly one known credential, it is unusable remotely, and step 3 removes it. None of this is needed on a host provisioned through the ESP: stage `ssh.authorized_keys.root` and a user credential before the first boot and the console is never involved — see [Configuring a host before its first boot](#configuring-a-host-before-its-first-boot-esp-credentials).
 
@@ -2957,6 +2958,7 @@ sudo myosi extension-disable  NAME             # disable a sysext feature
 sudo myosi extension-list                      # installed + active sysext
 sudo myosi update                              # stage base + sysexts + machines (systemd-sysupdate)
 sudo myosi update --refresh                    # …plus live sysext refresh
+sudo myosi root-lock                           # lock root once an administrator can log in and sudo
 sudo myosi data-seal [--passphrase|--check]    # replace the public bootstrap key of the data volume
 sudo myosi rollback [pin|unpin]                # boot the previous image once, or pin/unpin it
 sudo myosi health                              # the checks that mark a boot good

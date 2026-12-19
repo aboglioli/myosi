@@ -57,3 +57,8 @@ user-list:
 [group('users')]
 user-forget name:
     @/usr/libexec/myosi/user-forget "$@"
+
+# Lock root, once an administrator can log in and use sudo. Run it with sudo from that account.
+[group('users')]
+root-lock:
+    @/usr/libexec/myosi/root-lock
