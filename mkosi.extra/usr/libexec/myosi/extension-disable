@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Turns a sysext's sysupdate feature off, removes its images from the store
+# and re-merges what is left.
+#
+# Usage: extension-disable <name>
+
+set -euo pipefail
+
+LIBEXEC=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+# shellcheck source=mkosi.extra/usr/libexec/myosi/lib.sh
+. "$LIBEXEC/lib.sh"
+
+main() {
+    local name=${1:-}
+    if [ $# -ne 1 ] || [ -z "$name" ]; then
+        echo "Usage: myosi extension-disable <name>" >&2
+        exit 2
+    fi
+    require_root
+    validate_name "$name" sysext
+
+    sysupdate_env
+    feature_disable "$name" sysupdate.d
+    rm -f "$STORE"/"$name"_*.raw
+    # Managed symlink + any legacy direct-drop raws from the pre-store era.
+    rm -f /var/lib/extensions/"$name"_*.raw "/var/lib/extensions/$name.raw"
+
+    refresh_sysext
+    echo "Disabled sysext '$name'. Reboot to guarantee it is fully unmerged."
+}
+
+main "$@"

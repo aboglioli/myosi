@@ -38,9 +38,13 @@ fi
 # auto-detects NULs and silently returns empty (section order varies
 # across ukify versions). `-a` forces text mode, LC_ALL=C keeps the
 # regex byte-oriented.
-ROOTHASH=$(LC_ALL=C ukify inspect "$UKI" 2>/dev/null \
-    | LC_ALL=C grep -a -m1 -oE 'roothash=[a-f0-9]+' \
-    | cut -d= -f2 || true)
+# grep reads the whole dump and the first match is taken afterwards: a
+# reader that stops early ends the writer with SIGPIPE under pipefail.
+ROOTHASH=
+if INSPECTED=$(LC_ALL=C ukify inspect "$UKI" 2>/dev/null | LC_ALL=C grep -a -oE 'roothash=[a-f0-9]+'); then
+    read -r ROOTHASH <<< "$INSPECTED"
+    ROOTHASH=${ROOTHASH#roothash=}
+fi
 
 # No roothash = no verity-protected root. Fail hard so the pipeline
 # never ships artifacts sysupdate can't use.

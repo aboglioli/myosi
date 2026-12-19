@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Stages the newest release into the idle slot: root, verity tree, signature,
+# the enabled sysexts and, last, the signed UKI that points at them.
+#
+# Usage: update [--refresh] [--tag TAG] [VERSION]
+#   --refresh   also re-merge the sysexts of the running system
+#   --tag TAG   install from the release TAG instead of the Latest channel,
+#               which is how a pre-release is reached
+#   VERSION     install exactly that version; it must be the one the source offers
+
+set -euo pipefail
+
+LIBEXEC=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+# shellcheck source=mkosi.extra/usr/libexec/myosi/lib.sh
+. "$LIBEXEC/lib.sh"
+
+readonly USAGE='usage: myosi update [--refresh] [--tag TAG] [VERSION]'
+readonly TAG_PATTERN='^[0-9]{4}(\.[0-9]{2}){2}(\.[0-9]{2})?$'
+readonly LUKS_DEVICE=/dev/disk/by-partlabel/data-luks
+readonly BOOTSTRAP_KEY=/usr/share/myosi/keys/data.key
+
+usage_error() {
+    echo "ERROR: $1" >&2
+    exit 2
+}
+
+warn_if_bootstrap_key_opens() {
+    [ -e "$LUKS_DEVICE" ] || return 0
+    if cryptsetup luksOpen --test-passphrase --key-file "$BOOTSTRAP_KEY" "$LUKS_DEVICE" >/dev/null 2>&1; then
+        echo "WARNING: $LUKS_DEVICE still unlocks with the public bootstrap key." >&2
+        echo "         Run 'myosi security-check' and finalize the host (README 3d)." >&2
+    fi
+}
+
+# The transfer definitions name the Latest channel. A tag is reached through a
+# private copy of them that names the tag instead.
+write_tag_definitions() {
+    local tag=$1 directory=$2
+    cp -R "$SU_DIR"/. "$directory"/
+    if [ -d /etc/sysupdate.d ]; then
+        cp -R /etc/sysupdate.d/. "$directory"/
+    fi
+    sed -i "s#releases/latest/download#releases/download/$tag#" "$directory"/*.transfer
+}
+
+main() {
+    local is_refresh=false tag='' version='' definitions=''
+    local -a command
+
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --refresh) is_refresh=true ;;
+            --tag)
+                [ $# -ge 2 ] || usage_error "--tag needs a release tag"
+                tag=$2
+                shift
+                ;;
+            -*) usage_error "$USAGE" ;;
+            *)
+                [ -z "$version" ] || usage_error "$USAGE"
+                version=$1
+                ;;
+        esac
+        shift
+    done
+    if [ -n "$tag" ] && [[ ! $tag =~ $TAG_PATTERN ]]; then
+        usage_error "--tag expects a release tag like 2026.11.15 or 2026.11.15.01"
+    fi
+    if [ -n "$version" ] && [ "$version" != latest ]; then
+        validate_name "$version" version
+    fi
+
+    require_root
+    sysupdate_env
+    command -v "$SYSUPDATE" >/dev/null || { echo "ERROR: $SYSUPDATE is required" >&2; exit 4; }
+    warn_if_bootstrap_key_opens
+
+    # The url-file source exposes only the latest release
+    # (releases/latest/download); an explicit VERSION works only when it
+    # IS the latest. Older-version installs go through the sd-boot menu
+    # (previous slot) or `myosi extension-enable NAME VERSION`.
+    command=("$SYSUPDATE" update)
+    if [ -n "$tag" ]; then
+        definitions=$(mktemp -d)
+        # shellcheck disable=SC2064 # the directory is known now and must not change
+        trap "rm -r -- '$definitions'" EXIT
+        write_tag_definitions "$tag" "$definitions"
+        command+=("--definitions=$definitions")
+        echo "Installing release $tag (a pre-release stays out of the Latest channel)."
+    fi
+    if [ -n "$version" ] && [ "$version" != latest ]; then
+        command+=("$version")
+    fi
+    "${command[@]}"
+
+    if [ "$is_refresh" = true ]; then
+        refresh_sysext
+        echo "Refreshed active sysext overlay. Restart affected services manually."
+    fi
+
+    echo "Staged updates. Reboot to activate the new root, UKI and sysexts together."
+    if [ "$is_refresh" != true ]; then
+        echo "The running system is unchanged (sysext-select picks the booted image's sysext versions)."
+    fi
+}
+
+main "$@"

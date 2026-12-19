@@ -2,6 +2,8 @@
 # ship as just modules under /usr/share/myosi/just/ on the deployed
 # host, dispatched via the `myosi` wrapper (`myosi --list`).
 
+set positional-arguments
+
 # Show available recipes
 default:
     @just --list
@@ -35,10 +37,10 @@ build mode="dev":
     # silently skips the PartitionUUID rename. Exporting MYOSI_VERSION
     # makes mkosi.version return this exact value everywhere.
     export MYOSI_VERSION="$(bash mkosi.version)"
-    case "{{mode}}" in
+    case "$1" in
         dev)  sudo --preserve-env mkosi -fi build ;;
         full) sudo --preserve-env mkosi -ff build ;;
-        *)    echo "ERROR: unknown build mode '{{mode}}' (expected: dev|full)" >&2; exit 1 ;;
+        *)    echo "ERROR: unknown build mode '$1' (expected: dev|full)" >&2; exit 1 ;;
     esac
     # Rename root/verity artifacts to embed roothash-derived GPT
     # PartitionUUIDs (sysupdate @u capture). Must run after mkosi build
@@ -52,7 +54,7 @@ build mode="dev":
 #   just vm virt desktop
 
 # Boot the built image in a VM (optionally with sysexts injected).
-vm +sysexts="":
+vm *sysexts:
     #!/usr/bin/env bash
     set -euo pipefail
     # Parse version from the built UKI and pin it: a bare mkosi.version
@@ -69,12 +71,12 @@ vm +sysexts="":
     VMARGS=(--firmware=uefi-secure-boot
             --firmware-variables="$PWD/keys/OVMF_VARS-enrolled.fd"
             --ssh=runtime --register=no)
-    if [ -z "{{sysexts}}" ]; then
+    if [ "$#" -eq 0 ]; then
         exec mkosi "${VMARGS[@]}" vm
     fi
     EXTDIR=$(mktemp -d -t myosi-vm-ext-XXXXXX)
     trap 'rm -rf "$EXTDIR"' EXIT
-    for sx in {{sysexts}}; do
+    for sx in "$@"; do
         f="build/${sx}_${MYOSI_VERSION}_${ARCH}.raw"
         [ -f "$f" ] && cp "$f" "$EXTDIR/" || echo "WARNING: sysext $sx not found at $f" >&2
     done
@@ -93,7 +95,7 @@ nspawn:
 #   just install /dev/sdb latest                # stream from GitHub release
 
 # Install the disk image to a block device (USB or internal disk).
-install device source="":
+install device *source:
     #!/usr/bin/env bash
     set -euo pipefail
     # cd to the user's shell CWD — just runs recipes from the justfile
@@ -101,8 +103,23 @@ install device source="":
     cd "{{ invocation_directory() }}"
     sudo --preserve-env=MYOSI_GH_TOKEN,GH_TOKEN,GITHUB_TOKEN,MYOSI_REPO \
         "{{ justfile_directory() }}/mkosi.extra/usr/libexec/myosi/install" \
-        {{device}} {{source}}
+        "$@"
 
 # Clean all build artifacts
 clean:
     mkosi clean
+
+# Lint the scripts, check the recipes and run the tests; needs no build and no root.
+check: lint test
+
+# shellcheck runs from a pinned image (needs podman).
+lint:
+    scripts/check/check-recipes.sh
+    scripts/check/check-package-operations.sh
+    scripts/check/check-shell.sh
+
+# Run every tests/*.test.sh.
+test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for test in tests/*.test.sh; do "$test"; done

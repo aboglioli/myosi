@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Drops the record of a user, so the boot sweep no longer re-applies it. The
+# account, its home and its data are left alone: removing those is
+# deliberately a separate, manual act.
+#
+# Usage: user-forget <name>
+# Environment: MYOSI_USERS_DIR (where records live, default /etc/myosi/users)
+
+set -euo pipefail
+
+LIBEXEC=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+# shellcheck source=mkosi.extra/usr/libexec/myosi/lib.sh
+. "$LIBEXEC/lib.sh"
+
+readonly USERS_DIR=${MYOSI_USERS_DIR:-/etc/myosi/users}
+
+main() {
+    local name=${1:-} record
+    if [ "$#" -ne 1 ]; then
+        echo "usage: myosi user-forget <name>" >&2
+        exit 2
+    fi
+    require_root
+    case "$name" in
+        '' | *[!a-z0-9_-]*)
+            echo "invalid user name: '$name'" >&2
+            exit 2
+            ;;
+    esac
+    record="$USERS_DIR/$name.user"
+    [ -e "$record" ] || { echo "no such identity: $record" >&2; exit 1; }
+    rm -f -- "$record"
+    echo "removed $record — '$name' is no longer re-applied at boot."
+    echo "The account still exists. To remove it as well:"
+    if homectl inspect "$name" >/dev/null 2>&1; then
+        echo "    homectl remove $name"
+    else
+        echo "    loginctl disable-linger $name && userdel -r $name"
+    fi
+}
+
+main "$@"

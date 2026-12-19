@@ -35,69 +35,20 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - name: Install runner validation tools
-        # All host-side tools used by the validate job, in one place.
-        # The job only runs `shellcheck` over our shell scripts and
-        # `mkosi summary` (a parse-only sanity check). It does not
-        # build anything.
-        #
-        #   shellcheck    (apt)            — lints *.sh, mkosi.prepare,
-        #                                    mkosi.postinst, etc.
-        #   python3-pip   (apt)            — needed to install mkosi
-        #                                    from git in the next line.
-        #   mkosi         (pip from git)   — provides `mkosi summary`.
-        #                                    Same commit the build job's
-        #                                    systemd/mkosi action pins.
+      - name: Install just
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+      - name: Install mkosi
+        # Provides `mkosi summary`. Same commit the build job's
+        # systemd/mkosi action pins.
         run: |
           sudo apt-get update
-          sudo apt-get install -y shellcheck python3-pip
+          sudo apt-get install -y python3-pip
           pip install --break-system-packages git+https://github.com/systemd/mkosi.git@a6753e508681aa162cef4e5183f1a728c11c4d78
-      - name: Lint shell scripts
-        run: |
-          # Select by shebang, not by extension. Every script that runs on a
-          # host at boot is extensionless (user-provision, sysext-select,
-          # data-attach, the myosi CLI, every sub-image mkosi.postinst), so an
-          # `*.sh` glob covered 4 files and missed 16 — including all of them.
-          # Sourced libraries have no shebang and declare their shell with a
-          # `# shellcheck shell=` line instead; they used to be skipped, which
-          # left the code behind sysext_install unlinted.
-          mapfile -t files < <(
-            grep -rlE '^#!.*\b(ba)?sh\b|^# shellcheck shell=' \
-                --exclude-dir=.git --exclude-dir=build . | sort
-          )
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo "ERROR: shebang scan matched no scripts — the selector is broken" >&2
-            exit 1
-          fi
-          for lib in ./mkosi.shared/*.sh; do
-            if ! printf '%s\n' "${files[@]}" | grep -qxF "$lib"; then
-              echo "::error file=${lib#./}::no shebang and no '# shellcheck shell=' line, so it would not be linted"
-              exit 1
-            fi
-          done
-          printf 'linting %d scripts\n' "${#files[@]}"
-          printf '  %s\n' "${files[@]}"
-          # No `|| true`: this gate used to swallow every finding.
-          shellcheck -S warning "${files[@]}"
-      - name: Postinst package operations go through sysext_install
-        # A raw `dnf5 --installroot=` in a postinst fetches its own repo
-        # metadata, so it can resolve against a different mirror state than
-        # base-tree did (2026.11.02.01: no kernel-devel for the image's
-        # kernel), and it ignores WithRecommends= (~400 MB of Recommends once
-        # sealed into the nvidia sysext). sysext_install/sysext_remove wrap
-        # mkosi-install/mkosi-remove, which reuse mkosi's single metadata
-        # sync and config. Mechanical check: the mistake is invisible in
-        # review and only surfaces as a broken or oversized release.
-        run: |
-          pattern='(^|[^[:alnum:]_./-])dnf5?[[:space:]]+([^[:space:]]+[[:space:]]+)*(install|remove|upgrade|reinstall|swap|distro-sync)([[:space:]]|$)'
-          if hits=$(grep -rnE "$pattern" mkosi.postinst mkosi.finalize mkosi.shared mkosi.images \
-              | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'); then
-            printf '%s\n' "$hits" | while IFS= read -r hit; do
-              echo "::error file=${hit%%:*}::raw dnf package operation; use sysext_install/sysext_remove: ${hit#*:}"
-            done
-            exit 1
-          fi
-          echo "no raw dnf package operations in build scripts"
+      - name: Lint and test
+        # One gate, the same a developer runs: shellcheck from a pinned
+        # image over every script, the recipe and package-operation checks
+        # under scripts/check/, and every tests/*.test.sh.
+        run: just check
       - name: mkosi summary (parse check)
         env:
           # Validate doesn't have access to release secrets; let the

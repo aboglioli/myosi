@@ -77,7 +77,7 @@ done
 check "/srv/users is 1777" "1777" "$(stat -c %a /srv/users 2>/dev/null)"
 
 echo "== NoCOW policy =="
-nocow() { lsattr -d "$1" 2>/dev/null | awk '{print $1}' | grep -q C && echo yes || echo no; }
+nocow() { case "$(lsattr -d "$1" 2>/dev/null | awk '{print $1}')" in *C*) echo yes ;; *) echo no ;; esac; }
 # +C is for data overwritten IN PLACE and nothing else: it implies nodatasum
 # and disables compression, and /var mounts compress=zstd:3. /var/tmp is the
 # only path we flag wholesale — nothing in it outlives the next boot.
@@ -153,7 +153,7 @@ command -v lspci >/dev/null 2>&1 && ok "lspci present (pciutils in base)" \
 [ -x /usr/libexec/myosi/bridge-setup ] && ok "bridge-setup ships in base" \
     || bad "bridge-setup ships in base" "missing or not executable"
 if BRIDGE_OUT=$(/usr/local/bin/myosi bridge-status 2>&1) \
-        && printf '%s' "$BRIDGE_OUT" | grep -q br0; then
+        && [[ $BRIDGE_OUT == *br0* ]]; then
     ok "myosi bridge-status dispatches"
 else
     bad "myosi bridge-status dispatches" "$(printf '%s' "$BRIDGE_OUT" | head -1)"
@@ -185,7 +185,7 @@ check "authselect configuration valid" "0" \
 # reports warnings/errors on an unprovisioned first boot.
 if [ -x /usr/local/bin/myosi ]; then
     check "myosi security-check dispatches" "yes" \
-        "$(/usr/local/bin/myosi --list 2>/dev/null | grep -q security-check && echo yes || echo no)"
+        "$(case "$(/usr/local/bin/myosi --list 2>/dev/null)" in *security-check*) echo yes ;; *) echo no ;; esac)"
 fi
 
 echo "== disk health =="

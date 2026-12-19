@@ -22,65 +22,7 @@
 # Create a user (storage=classic|homed)
 [group('users')]
 user-create name storage="classic" uid="" groups="" shell="" realname="":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    [ "$EUID" -eq 0 ] || { echo "must be root" >&2; exit 1; }
-    name='{{name}}'
-    case "$name" in
-        ''|*[!a-z0-9_-]*) echo "invalid user name: '$name'" >&2; exit 2 ;;
-    esac
-    case '{{storage}}' in
-        classic|homed) ;;
-        *) echo "storage must be classic or homed, got '{{storage}}'" >&2; exit 2 ;;
-    esac
-    dest="/etc/myosi/users/${name}.user"
-    if [ -e "$dest" ]; then
-        echo "$dest already exists — edit it, or 'myosi user-forget $name' first" >&2
-        exit 1
-    fi
-    mkdir -p /etc/myosi/users
-
-    # Only fields the operator actually set are emitted. An absent uid lets
-    # useradd/homectl pick the next free one rather than baking a number that
-    # collides on the next host.
-    shell='{{shell}}'
-    if [ -z "$shell" ]; then
-        shell=/bin/bash
-        [ -x /usr/bin/fish ] && shell=/usr/bin/fish
-    fi
-    args=(--arg n "$name" --arg sh "$shell")
-    filter='{userName:$n, homeDirectory:("/home/"+$n), shell:$sh}'
-    if [ -n '{{uid}}' ]; then
-        args+=(--argjson u '{{uid}}')
-        filter="$filter + {uid:\$u, gid:\$u}"
-    fi
-    if [ -n '{{realname}}' ]; then
-        args+=(--arg rn '{{realname}}')
-        filter="$filter + {realName:\$rn}"
-    fi
-    if [ -n '{{groups}}' ]; then
-        args+=(--arg g '{{groups}}')
-        filter="$filter + {memberOf:(\$g|split(\",\")|map(select(length>0)))}"
-    fi
-    # `service` is the discriminator user-provision reads back, and it is a
-    # real user-record field rather than something myosi invented, so homectl
-    # accepts the same file verbatim.
-    [ '{{storage}}' = homed ] && filter="$filter + {service:\"io.systemd.Home\"}"
-
-    jq -n "${args[@]}" "$filter" > "$dest"
-    chmod 0644 "$dest"
-    echo "wrote $dest:"
-    sed 's/^/    /' "$dest"
-
-    echo "provisioning..."
-    /usr/libexec/myosi/user-provision --storage='{{storage}}' "$name"
-    echo
-    echo "Default password is 'changeme' unless MYOSI_BOOTSTRAP_PASSWORD was set."
-    if [ '{{storage}}' = homed ]; then
-        echo "Change it with: homectl passwd $name"
-    else
-        echo "Change it with: passwd $name"
-    fi
+    @/usr/libexec/myosi/user-create "$@"
 
 # Show every declared user and what actually landed on the host.
 [group('users')]
@@ -114,16 +56,4 @@ user-list:
 # Stop managing a user (keeps the account)
 [group('users')]
 user-forget name:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    [ "$EUID" -eq 0 ] || { echo "must be root" >&2; exit 1; }
-    f="/etc/myosi/users/{{name}}.user"
-    [ -e "$f" ] || { echo "no such identity: $f" >&2; exit 1; }
-    rm -f "$f"
-    echo "removed $f — '{{name}}' is no longer re-applied at boot."
-    echo "The account still exists. To remove it as well:"
-    if homectl inspect '{{name}}' >/dev/null 2>&1; then
-        echo "    homectl remove {{name}}"
-    else
-        echo "    loginctl disable-linger {{name}} && userdel -r {{name}}"
-    fi
+    @/usr/libexec/myosi/user-forget "$@"
