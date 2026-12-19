@@ -15,7 +15,8 @@ readonly UPDATE=$workdir/libexec/update
 mkdir "$workdir/libexec"
 cp "$REPO"/mkosi.extra/usr/libexec/myosi/{lib.sh,update} "$workdir/libexec/"
 printf '#!/usr/bin/env bash\n[ -z "${STUB_ESP_REFUSED:-}" ]\n' > "$workdir/libexec/esp-check"
-chmod +x "$workdir/libexec/esp-check"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$workdir/libexec/data-seal"
+chmod +x "$workdir/libexec/esp-check" "$workdir/libexec/data-seal"
 export MYOSI_ALLOW_NON_ROOT=1
 export MYOSI_SYSUPDATE_BIN=$workdir/sysupdate
 export MYOSI_SYSUPDATE_DIR=$REPO/mkosi.extra/usr/lib/sysupdate.d

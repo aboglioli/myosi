@@ -224,11 +224,9 @@ passwd <you>                      # or: homectl passwd <you>
 passwd -l root
 hostnamectl hostname <hostname>
 
-# Replace the public bootstrap key with a passphrase you control, then kill it:
-sudo cryptsetup luksAddKey --key-file /usr/share/myosi/keys/data.key /dev/disk/by-partlabel/data-luks
-sudo cryptsetup luksKillSlot /dev/disk/by-partlabel/data-luks 0
-sudo systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7+14 /dev/disk/by-partlabel/data-luks   # optional, needs a TPM2
-myosi security-check              # must say the bootstrap key no longer unlocks
+# Replace the public bootstrap key: a TPM2 slot plus a recovery key you write down.
+sudo myosi data-seal              # no usable TPM2: sudo myosi data-seal --passphrase
+sudo myosi security-check         # must report the data volume as sealed
 ```
 
 Choose `classic` for a headless server (plain home directory, lingering works, so
@@ -936,20 +934,41 @@ Architecture chosen because:
 - No boot hangs: first boot uses the key file, subsequent boots use the key file too (until wiped) so the host never gets stuck at an unlock prompt during install.
 - Operator chooses when to finalise: enroll TPM2 (if available) and/or a passphrase, then wipe the bootstrap slot. After that, the embedded key matches no slot and is dead weight in the UKI.
 
-To finalise the install you typically:
+`myosi data-seal` does the whole finalisation and is the supported way:
+
+```bash
+sudo myosi data-seal                # TPM2 unlock at boot + a recovery key
+sudo myosi data-seal --passphrase   # a passphrase asked at every boot + a recovery key
+sudo myosi data-seal --check        # only report whether the volume is sealed, and how
+```
+
+It finds the volume from the mapping `/var` is mounted from, never from a
+partition label, so a second myosi disk cannot be sealed by mistake. It
+enrolls the TPM2 (bound to PCR 7+14) or your passphrase, shows a recovery key
+once and waits until you type `stored`, proves that the new method and the
+recovery key each open the volume through a slot of their own, and only then
+removes every slot the bootstrap key opens. An interrupted run is finished by
+the next one. It needs a terminal. A firmware, Secure Boot or MOK change
+invalidates the TPM2 slot: boot with the recovery key and re-enroll it (below).
+Extra pool disks (`data-N`) are created with your own passphrase and are not
+touched.
+
+The rest of this section is the same procedure by hand, for a layout
+`data-seal` does not cover. To finalise the install you:
 1. Enroll a real auth method (TPM2 if the host has one, passphrase otherwise).
-2. Wipe the build-time bootstrap key slot.
+2. Enroll a recovery key and write it down.
+3. Wipe the build-time bootstrap key slot.
 
-Both must happen for the host to be considered installed. Until they do, treat the disk as if it weren't encrypted. `sudo myosi security-check` reports this explicitly and exits non-zero while the bootstrap key still opens the device.
+All three must happen for the host to be considered installed. Until they do, treat the disk as if it weren't encrypted. `sudo myosi security-check` reports this explicitly and exits non-zero while the bootstrap key still opens the device.
 
-On a host with no TPM (or a TPM you do not want to bind), kill slot 0 only after adding a passphrase; the initrd will then prompt on `console=tty0` at every boot. Use `systemd-cryptenroll --recovery-key` for an offline break-glass key. A headless host that cannot tolerate a prompt needs TPM2 or a FIDO2 token.
+On a host with no TPM (or a TPM you do not want to bind), kill slot 0 only after adding a passphrase; the initrd will then prompt on `console=tty0` at every boot. The recovery key is not optional: `security-check` fails without one, because a forgotten passphrase or a TPM2 slot invalidated by a firmware change otherwise loses the volume. A headless host that cannot tolerate a prompt needs TPM2 or a FIDO2 token.
 
 Reference for crypttab / luks tooling: `systemd-cryptenroll(1)`, `cryptsetup(8)`, `crypttab(5)`.
 
-**Pick the device path once** (LUKS UUID is most stable):
+**Pick the device path once.** Take it from the mapping `/var` is mounted from, never from the partition label, which a second myosi disk also carries:
 
 ```bash
-DEV=/dev/disk/by-partlabel/data-luks
+DEV=$(sudo /usr/libexec/myosi/data-device)
 ```
 
 **List currently enrolled methods:**
@@ -977,6 +996,12 @@ sudo systemd-cryptenroll "$DEV"
 # Expect both `password` and `tpm2` listed.
 ```
 
+**Add a recovery key** (shown once; write it down before going on):
+
+```bash
+sudo systemd-cryptenroll --recovery-key "$DEV"
+```
+
 **Finalize: wipe the bootstrap key-file slot** (mandatory before treating the disk as encrypted):
 
 ```bash
@@ -985,7 +1010,8 @@ sudo systemd-cryptenroll "$DEV"
 sudo cryptsetup luksKillSlot "$DEV" 0
 
 # Verify the embedded key is dead. This command should FAIL.
-sudo cryptsetup luksOpen --test-passphrase \
+# --disable-external-tokens keeps a TPM2 slot from answering in its place.
+sudo cryptsetup luksOpen --test-passphrase --disable-external-tokens \
     --key-file /usr/share/myosi/keys/data.key "$DEV" \
     && echo "ERROR: bootstrap key still unlocks" \
     || echo "ok: bootstrap key no longer unlocks"
@@ -2476,7 +2502,7 @@ Only `/var`, `/home`, and persistent `/etc` are unique host state. The signed ro
 | Root corruption | dm-verity detects it. Boot the other slot or reinstall from the latest signed `myosi_*.raw.zst`; restore `/var` and `/home` from backup. |
 | Lost LUKS passphrase, no TPM2 slot | Data is unrecoverable. Reinstall and restore from backup. |
 | Lost LUKS passphrase, TPM2 still unlocks | Boot normally, then add a new passphrase with `systemd-cryptenroll --password <partition>`. |
-| TPM2 unlock fails after firmware/SecureBoot change | Boot with the passphrase fallback, then `sudo systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7+14 /dev/disk/by-partlabel/data-luks` (re-enrolls TPM2 with current PCR values). |
+| TPM2 unlock fails after firmware/SecureBoot change | Boot with the passphrase fallback, then `sudo systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7+14 "$(sudo /usr/libexec/myosi/data-device)"` (re-enrolls TPM2 with current PCR values). |
 | Failed data disk in btrfs pool | Use the profile-specific btrfs recovery path: `raid1`/`raid10` can be replaced, `raid0` normally requires restore from backup. |
 | Lost boot disk but data disks intact | Reinstall base to a new boot disk, unlock/mount existing data pools, restore `/var`/`home` mappings, then re-enable required sysexts with `sudo myosi extension-enable`. |
 
@@ -2924,6 +2950,7 @@ sudo myosi extension-disable  NAME             # disable a sysext feature
 sudo myosi extension-list                      # installed + active sysext
 sudo myosi update                              # stage base + sysexts + machines (systemd-sysupdate)
 sudo myosi update --refresh                    # …plus live sysext refresh
+sudo myosi data-seal [--passphrase|--check]    # replace the public bootstrap key of the data volume
 sudo myosi rollback [pin|unpin]                # boot the previous image once, or pin/unpin it
 sudo myosi health                              # the checks that mark a boot good
 sudo myosi status                              # update + sysext state
@@ -2939,10 +2966,9 @@ Day-2 ops use upstream tools directly:
 
 ```bash
 # LUKS keyslot management — see the post-install runbook
-sudo cryptsetup luksAddKey --key-file /usr/share/myosi/keys/data.key \
-    /dev/disk/by-partlabel/data-luks                       # add passphrase
-sudo systemd-cryptenroll --wipe-slot=tpm2 \
-    /dev/disk/by-partlabel/data-luks                       # remove TPM2
+DEV=$(sudo /usr/libexec/myosi/data-device)             # the device behind /var, never a partition label
+sudo cryptsetup luksAddKey --key-file /usr/share/myosi/keys/data.key "$DEV"   # add passphrase
+sudo systemd-cryptenroll --wipe-slot=tpm2 "$DEV"       # remove TPM2
 
 # btrfs pool — see Filesystem maintenance
 sudo btrfs filesystem show /var
@@ -3000,7 +3026,7 @@ sudo systemd-sysext list
   - `StandardOutput=journal+console` on the service ensures errors reach the framebuffer — check `journalctl -b` from an emergency shell.
 
 ### `myosi security-check` says the bootstrap key still unlocks
-- That is the expected state until the host is finalized. Add a passphrase and/or TPM2 slot, then kill slot 0 (step 3d). The bootstrap key ships in every **public** release artifact, so a host that still accepts it is not meaningfully encrypted. Finish with `sudo cryptsetup luksKillSlot /dev/disk/by-partlabel/data-luks 0`, verify with `sudo myosi security-check`, and reboot.
+- That is the expected state until the host is finalized. Run `sudo myosi data-seal` (step 3d), or by hand add a passphrase and/or TPM2 slot and a recovery key, then kill slot 0. The bootstrap key ships in every **public** release artifact, so a host that still accepts it is not meaningfully encrypted. Finish with `sudo cryptsetup luksKillSlot "$(sudo /usr/libexec/myosi/data-device)" 0`, verify with `sudo myosi security-check`, and reboot.
 
 ### `sysroot-etc.mount` unmounted by initrd-cleanup isolate
 - `initrd-cleanup.service` runs `systemctl --no-block isolate initrd-switch-root.target` seconds before the pivot. Without `IgnoreOnIsolate=yes`, the mount is stopped and the kernel pivots into an empty `/etc`. Both `sysroot-.etc.mount` and `sysroot-etc.mount` set it, and ordering is maintained by the explicit `After=` chain from `myosi-data-attach.service`.

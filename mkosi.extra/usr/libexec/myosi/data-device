@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Prints the block device that holds the LUKS container of the data volume. The initrd opens the data
+# partition of the booted disk as the mapping "data" and /var is mounted from it; the device is read from
+# that mapping, never from a partition label, so a second disk with the same labels is never mistaken for it.
+#
+# Usage: data-device
+# Environment: DATA_MAPPING (default data)
+
+set -euo pipefail
+shopt -s inherit_errexit
+
+# shellcheck source=mkosi.extra/usr/libexec/myosi/data-mount.sh
+source "${BASH_SOURCE[0]%/*}/data-mount.sh"
+readonly DATA_MAPPING=${DATA_MAPPING:-data}
+
+die() {
+    echo "myosi: $*" >&2
+    exit 1
+}
+
+main() {
+    local source status device
+    source=$(findmnt --noheadings --output SOURCE /var) || die "/var is not mounted"
+    is_mapping_source "$source" "/dev/mapper/$DATA_MAPPING" || die "/var is on $source, not on the data volume /dev/mapper/$DATA_MAPPING"
+    status=$(LC_ALL=C cryptsetup status "$DATA_MAPPING") || die "cannot read the mapping $DATA_MAPPING"
+    [[ $status =~ type:\ +LUKS2 ]] || die "the mapping $DATA_MAPPING is not a LUKS2 volume"
+    [[ $status =~ device:\ +([^[:space:]]+) ]] || die "cannot find the device behind the mapping $DATA_MAPPING"
+    device=${BASH_REMATCH[1]}
+    [ -b "$device" ] || die "$device, behind the mapping $DATA_MAPPING, is not a block device"
+    echo "$device"
+}
+
+main

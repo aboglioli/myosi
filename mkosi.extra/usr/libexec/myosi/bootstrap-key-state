@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Tells whether the public bootstrap key still unlocks a LUKS volume. Prints "slot <number>" for the key
+# slot it opens, or "retired" when no slot accepts it. Anything else, such as a device that cannot be read
+# or an answer that cannot be understood, is an error: an unknown state must never read as retired.
+#
+# The test runs without token plugins. With them cryptsetup opens the volume through its TPM2 token before it
+# looks at the key file, and a sealed volume would report the TPM2 slot as the one the bootstrap key opens.
+#
+# Usage: bootstrap-key-state <device>
+# Environment: BOOTSTRAP_KEY (default /usr/share/myosi/keys/data.key)
+
+set -euo pipefail
+
+readonly BOOTSTRAP_KEY=${BOOTSTRAP_KEY:-/usr/share/myosi/keys/data.key}
+readonly WRONG_KEY_STATUS=2
+
+die() {
+    echo "myosi: $*" >&2
+    exit 1
+}
+
+main() {
+    local device=${1:?usage: bootstrap-key-state <device>} answer status=0
+    [ -r "$BOOTSTRAP_KEY" ] || die "cannot read $BOOTSTRAP_KEY"
+    answer=$(LC_ALL=C cryptsetup open --test-passphrase --verbose --disable-external-tokens --key-file "$BOOTSTRAP_KEY" "$device" 2>&1) || status=$?
+    if [ "$status" -eq 0 ]; then
+        [[ $answer =~ Key\ slot\ ([0-9]+)\ unlocked ]] || die "cannot tell which key slot the bootstrap key opens on $device"
+        echo "slot ${BASH_REMATCH[1]}"
+    elif [ "$status" -eq "$WRONG_KEY_STATUS" ]; then
+        echo retired
+    else
+        die "cannot test the bootstrap key on $device: $answer"
+    fi
+}
+
+main "$@"
