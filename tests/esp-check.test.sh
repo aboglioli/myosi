@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests that the ESP is only accepted when it is the partition the boot loader names, that identifier is
-# unique among the attached disks, and it is on the disk of the running root.
+# unique among the attached disks, and it is on the disk holding the root image the system runs from.
 
 set -euo pipefail
 
@@ -9,15 +9,17 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 CHECK=$PWD/mkosi.extra/usr/libexec/myosi/esp-check
-ROOT_HASH=6710b5a92e95d8717bb3d0d8b82bbdb617559b23b5357e9c5c69f168344ab9a9
-ROOT_UUID=6710b5a9-2e95-d871-7bb3-d0d8b82bbdb6
 ESP_UUID=5a3f1b2c-0000-4000-8000-abcdef012345
 mkdir -p "$WORK/bin"
 
 cat > "$WORK/bin/lsblk" << 'STUB'
 #!/usr/bin/env bash
 [ -z "${STUB_LSBLK_FAILS:-}" ] || exit 1
-if [[ " $* " == *" PKNAME "* ]]; then
+if [[ " $* " == *" --inverse "* ]]; then
+    [ -z "${STUB_NO_ROOT_DEVICE:-}" ] || exit 32
+    # The verity device, then what it is mapped from: the data and the hash partition of the image.
+    printf '%s\n' "/dev/mapper/root crypt" "${STUB_ROOT_PARENT:-/dev/loop0}p1 part" "${STUB_ROOT_PARENT:-/dev/loop0} ${STUB_ROOT_PARENT_TYPE:-loop}"
+elif [[ " $* " == *" PKNAME "* ]]; then
     device=${*: -1}
     # Without --nodeps, lsblk lists the device mapped on top of a partition before the partition.
     [[ " $* " == *" --nodeps "* ]] || echo "$device"
@@ -26,13 +28,23 @@ else
     cat "$STUB_PARTITIONS"
 fi
 STUB
+cat > "$WORK/bin/losetup" << 'STUB'
+#!/usr/bin/env bash
+[ -z "${STUB_LOSETUP_FAILS:-}" ] || exit 1
+echo "  ${STUB_BACKING:-8:2}  "
+STUB
 cat > "$WORK/bin/mountpoint" << 'STUB'
 #!/usr/bin/env bash
 [ -n "${STUB_EFI_SOURCE:-}" ]
 STUB
 cat > "$WORK/bin/findmnt" << 'STUB'
 #!/usr/bin/env bash
-echo "$STUB_EFI_SOURCE"
+if [[ " $* " == *" --mountpoint "* ]]; then
+    [ -n "${STUB_IMAGES_SOURCE:-}" ] || exit 1
+    echo "$STUB_IMAGES_SOURCE ${STUB_IMAGES_NUMBER:-8:2}"
+else
+    echo "$STUB_EFI_SOURCE"
+fi
 STUB
 cat > "$WORK/bin/realpath" << 'STUB'
 #!/usr/bin/env bash
@@ -42,8 +54,7 @@ chmod +x "$WORK"/bin/*
 
 printf '\x06\x00\x00\x00' > "$WORK/variable"
 printf '%s' "${ESP_UUID^^}" | iconv -f UTF-8 -t UTF-16LE >> "$WORK/variable"
-echo "quiet roothash=$ROOT_HASH rw" > "$WORK/cmdline"
-export PATH=$WORK/bin:$PATH LOADER_PARTITION_VARIABLE=$WORK/variable COMMAND_LINE_FILE=$WORK/cmdline STUB_PARTITIONS=$WORK/partitions
+export PATH=$WORK/bin:$PATH LOADER_PARTITION_VARIABLE=$WORK/variable STUB_PARTITIONS=$WORK/partitions STUB_IMAGES_SOURCE=/dev/sda2
 
 assert_refused() {
     local expected=$1 output
@@ -59,7 +70,7 @@ partitions() {
     printf '%s\n' "$@" > "$WORK/partitions"
 }
 
-partitions "/dev/sda" "/dev/sda1 $ESP_UUID" "/dev/sda2 ${ROOT_UUID^^}" "/dev/sdb1 11111111-0000-4000-8000-000000000000"
+partitions "/dev/sda" "/dev/sda1 $ESP_UUID" "/dev/sda2 22222222-0000-4000-8000-000000000000" "/dev/sdb1 11111111-0000-4000-8000-000000000000"
 STUB_EFI_SOURCE=/dev/sda1 "$CHECK"
 
 assert_refused "/efi is not mounted" STUB_EFI_SOURCE=
@@ -67,15 +78,15 @@ assert_refused "did not report" STUB_EFI_SOURCE=/dev/sda1 LOADER_PARTITION_VARIA
 assert_refused "is not the partition this system booted from" STUB_EFI_SOURCE=/dev/sdb1
 assert_refused "cannot list the partitions" STUB_EFI_SOURCE=/dev/sda1 STUB_LSBLK_FAILS=1
 
-partitions "/dev/sda1 $ESP_UUID" "/dev/sda2 $ROOT_UUID" "/dev/sdb1 $ESP_UUID"
+assert_refused "cannot find the devices under the running root" STUB_EFI_SOURCE=/dev/sda1 STUB_NO_ROOT_DEVICE=1
+assert_refused "the running root is not a root image" STUB_EFI_SOURCE=/dev/sda1 STUB_ROOT_PARENT=/dev/sdc STUB_ROOT_PARENT_TYPE=disk
+assert_refused "cannot find the file behind /dev/loop0" STUB_EFI_SOURCE=/dev/sda1 STUB_LOSETUP_FAILS=1
+assert_refused "the images partition is not mounted" STUB_EFI_SOURCE=/dev/sda1 STUB_IMAGES_SOURCE=
+assert_refused "is not on the images partition" STUB_EFI_SOURCE=/dev/sda1 STUB_BACKING=0:42
+assert_refused "is not on the disk of the running root image" STUB_EFI_SOURCE=/dev/sda1 STUB_IMAGES_SOURCE=/dev/sdb2
+
+partitions "/dev/sda1 $ESP_UUID" "/dev/sdb1 $ESP_UUID"
 assert_refused "detach the cloned disk" STUB_EFI_SOURCE=/dev/sda1
-partitions "/dev/sda1 $ESP_UUID" "/dev/sda2 $ROOT_UUID" "/dev/sdb2 $ROOT_UUID"
-assert_refused "detach the cloned disk" STUB_EFI_SOURCE=/dev/sda1
-partitions "/dev/sda1 $ESP_UUID" "/dev/sdb2 $ROOT_UUID"
-assert_refused "is not on the disk of the running root" STUB_EFI_SOURCE=/dev/sda1
-partitions "/dev/sda2 $ROOT_UUID"
+partitions "/dev/sda2 22222222-0000-4000-8000-000000000000"
 assert_refused "is not attached" STUB_EFI_SOURCE=/dev/sda1
-partitions "/dev/sda1 $ESP_UUID" "/dev/sda2 $ROOT_UUID"
-echo "quiet" > "$WORK/cmdline"
-assert_refused "no root hash" STUB_EFI_SOURCE=/dev/sda1
 echo "esp-check: ok"

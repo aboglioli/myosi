@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Stages the newest release into the idle slot: root, verity tree, signature,
-# the enabled sysexts and, last, the signed UKI that points at them.
+# Stages the newest release next to the running one: the root image on the
+# images partition, the enabled sysexts and, last, the signed UKI that names
+# that root image by its root hash.
 #
 # Usage: update [--refresh] [--tag TAG] [VERSION]
 #   --refresh   also re-merge the sysexts of the running system
@@ -93,15 +94,15 @@ main() {
     "$LIBEXEC/esp-check"
     warn_unless_sealed
 
-    # An interrupted or refused download leaves its slot half written, and
-    # sysupdate then refuses every retry. This removes only such leftovers:
-    # the running version is protected and complete ones fit their slots.
+    # An interrupted or refused download leaves a partial file behind, and
+    # sysupdate then refuses every retry. This removes only such leftovers
+    # and versions beyond the number kept: the running version is protected.
     "$SYSUPDATE" vacuum || echo "WARNING: could not clear the remains of an interrupted update; the update may be refused" >&2
 
     # The url-file source exposes only the latest release
     # (releases/latest/download); an explicit VERSION works only when it
     # IS the latest. Older-version installs go through the sd-boot menu
-    # (previous slot) or `myosi extension-enable NAME VERSION`.
+    # (previous image) or `myosi extension-enable NAME VERSION`.
     command=("$SYSUPDATE" update)
     if [ -n "$tag" ]; then
         definitions=$(mktemp -d)

@@ -8,7 +8,7 @@ this tree.
 ## What this is
 
 An atomic Linux distribution on Fedora 45, built with raw mkosi and systemd
-primitives. A signed dm-verity erofs root with A/B slots, signed sysexts for
+primitives. Signed dm-verity erofs roots kept as image files on one images partition, signed sysexts for
 optional features (kernel modules included), and an `/etc` assembled in the
 initrd as an overlay: the verity-baked factory tree underneath, a btrfs
 subvolume on the encrypted data pool holding only what a host changed. The same
@@ -29,10 +29,11 @@ myosi/
 │                               shared by the baked --profile= build and the sysext
 ├── mkosi.sandbox/              build-time-only dnf config and third-party repo files
 │                               (never deployed)
-├── mkosi.repart/               build-time partition defs (4); the runtime set (8)
-│                               lives in mkosi.extra/usr/lib/repart.d/
+├── mkosi.repart/               build-time partition defs (4); the runtime set (3:
+│                               esp, images, data) lives in
+│                               mkosi.extra/usr/lib/repart.d/
 ├── mkosi.postinst, mkosi.finalize, mkosi.version
-├── scripts/                    host-side build/CI helpers (keys, stage-artifacts,
+├── scripts/                    host-side build/CI helpers (keys, assemble-disk-image,
 │                               sysupdate manifest, VM boot test)
 ├── scripts/check/              static checks run by `just check`
 ├── tests/                      one `*.test.sh` per behaviour; needs no build, no root
@@ -211,8 +212,9 @@ Short lessons from recent work, so they are not rediscovered.
   partition it was loaded from, and writes nothing without that report.
   `esp-check` is the gate for every writer: `/efi` must be that partition, the
   PARTUUID must be unique among attached disks (a clone carries the same
-  ones), and it must sit on the disk of the running root, whose PARTUUID is
-  the first 128 bits of `roothash=`. Call it before anything that writes to
+  ones), and it must sit on the disk of the running root: the root device
+  leads to a loop device, and the file behind that loop device must be on the
+  mounted images partition (compared by device number, not by path). Call it before anything that writes to
   `/efi`. Do not add `efi.mount` back to a preset or reintroduce a label
   lookup for the ESP.
 - **Mount experiments** run under `unshare -m` with a guard that refuses to
@@ -332,10 +334,10 @@ myosi handles this with a store + selector model:
 4. **Operator-dropped regular files** in `/var/lib/extensions/` are
    never touched and suppress selection for that sysext name.
 
-This is what makes sysext updates A/B-shaped: sysupdate stages the new
-generation's raws next to the current ones, the reboot into the new
-root slot selects the new sysexts, and a rollback (sd-boot menu or
-boot-counting) into the old slot re-selects the old sysexts — kernel
+This is what makes sysext updates follow the root image: sysupdate stages the
+new generation's raws next to the current ones, the reboot into the new
+root image selects the new sysexts, and a rollback (sd-boot menu or
+boot-counting) into the old image re-selects the old sysexts — kernel
 modules always match the booted kernel.
 
 ### Sysext layer order shadows files, not just packages
@@ -558,14 +560,84 @@ no first-boot relabel in the picture at all.
   whether it cascades a stop across the isolate, is only answered by
   breaking the unlock in a VM. Do that before changing it.
 
+### Root images on the images partition
+
+There are no root partitions. A host has `esp`, `images` and `data-luks`,
+and every installed root is one file on `images`:
+`myosi_<version>_<arch>.root.raw`.
+
+**The file is a disk image, not a bare file system.** Inside it, behind a
+partition table of its own, sit the erofs root, the dm-verity hash tree and
+the PKCS#7 signature of the root hash: the bytes mkosi built, with the
+PARTUUIDs mkosi gave them (the first and the last 128 bits of the root
+hash). Attached with `losetup --partscan`, they show up as
+`/dev/loopNp1..p3` with exactly the PARTUUIDs a root on real partitions
+would have, so `systemd-veritysetup-generator` sets up the root from
+`roothash=` as it always did. The kernel command line, the UKI and the
+mkosi configuration did not change, and no hash offset has to be carried
+anywhere. A flat erofs with the hash tree appended would need a private
+offset on the command line and a private verity unit; do not go there
+without a reason this format cannot serve.
+
+**`root-attach` chooses by content, never by name.** The image is the file
+whose partition table holds the PARTUUID that `roothash=` stands for. A file
+name is something sysupdate needs, not something the boot trusts. The images
+partition is the one with the private type UUID on the disk of
+`LoaderDevicePartUUID`; without that report it must be the only one
+attached, and between two it refuses rather than guesses. What the loop
+device serves is then checked by dm-verity against the signed root hash, so
+a wrong or altered file cannot boot; it can only fail.
+
+**`/run/myosi/boot-disk`** is the disk that was booted, left by
+`root-attach`. `systemd-repart` (both the initrd and the root unit) and
+`data-attach` take the disk from it, because the device under `/` is now a
+loop device and no longer leads to the disk through sysfs holders.
+`resolve_boot_disk` in `lib.sh` and `esp-check` follow the loop device to
+the device its backing file is on.
+
+**The mount.** `/run/myosi/images`, ext4, `rw,noatime,nodev,nosuid,noexec`,
+mounted in the initrd and inherited across the pivot like `/.etc`: no unit
+in the real system owns it, so nothing tries to unmount the file system the
+root is read from. `root-attach` runs `e2fsck -p` first and stamps
+`var_lib_t` on the directory and the images, for the reason `etc-prepare`
+labels the `/etc` layers: nothing is labelled when the partition is made and
+the policy is not loaded yet. It is ext4 because it is in the kernel image,
+`mkfs.ext4 -d` fills it at build time without root, and it grows while
+mounted. It is not on `data-luks`: the root must be readable before the
+data volume is unlocked, and its content is public anyway.
+
+**Size.** `10-images.conf`: `SizeMinBytes=5G`, `SizeMaxBytes=20G`,
+`Weight=200` against the data volume's 1000. The share reaches the 20G cap
+at a disk of about 110G. First boot grows the partition while it is mounted
+and `systemd-growfs` follows as `ExecStartPost=` of repart in the initrd;
+that step is allowed to fail, since it costs space and not the boot.
+
+**Updates.** `10-root.transfer` is `url-file` to `regular-file` with
+`InstancesMax=2` and `ProtectVersion=%A`. Raising the number kept means
+raising it in `90-uki.transfer` and the sysext transfers too, and checking
+that the ESP and `images` hold that many. The root image is released
+uncompressed, as the sysexts are; a release asset is limited to 2 GiB.
+
+**The build.** `scripts/assemble-disk-image.sh` runs after mkosi. It copies
+partitions and never rebuilds them, drops only the zero-filled tail of the
+hash partition (mkosi sizes it at 400M for a tree of about 10M), refuses a
+root whose PARTUUIDs are not the ones the UKI's root hash stands for, and
+sets the owner of the image inside the file system to root, because
+`mkfs.ext4 -d` records whoever ran it.
+
 ### Boot path summary
 
 ```
 firmware → shim → systemd-boot → UKI (signed; kernel + initrd + cmdline + os-release)
-   initrd: systemd-veritysetup → mount root RO
-           systemd-repart → create missing partitions + grow data-luks to fill disk
-                          + create /var and /etc subvolumes inside data-luks btrfs
-           myosi-data-attach → find Type=var on same disk as root, unlock as /dev/mapper/data
+   initrd: myosi-root-attach → find the images partition on the disk the boot
+                              loader was loaded from, mount it at /run/myosi/images,
+                              attach the root image whose root PARTUUID matches
+                              roothash= as a read-only loop device with partitions,
+                              leave /run/myosi/boot-disk
+           systemd-veritysetup → map /dev/loopNp1 + p2 from roothash=, mount root RO
+           systemd-repart /run/myosi/boot-disk → first boot: grow images, create
+                              data-luks with /var and /etc subvolumes; then growfs images
+           myosi-data-attach → find Type=var on /run/myosi/boot-disk, unlock as /dev/mapper/data
                               + unlock any data-N pool members from any disk
                               + btrfs device scan to register all pool members
            sysroot-.etc.mount    → /sysroot/.etc (btrfs subvol=/etc)
@@ -835,6 +907,7 @@ socket unit is the fix whenever it happens.
 |---|---|
 | `/usr/share/myosi/version` | Image metadata (name, version, build date, git commit, Fedora release, kernel uname). NOT a bootc reference — myosi assembles from RPMs directly. |
 | `/efi/EFI/Linux/myosi_<VER>_<ARCH>.efi` | UKIs. `InstancesMax=2` keeps two on the ESP for rollback. |
+| `/run/myosi/images/myosi_<VER>_<ARCH>.root.raw` | Root images on the images partition. `InstancesMax=2`: the running one and the previous or staged one. |
 | `/var/lib/myosi/extensions/<name>_<VER>_<ARCH>.raw` | versioned sysext store (sysupdate target, current + previous generation). |
 | `/var/lib/extensions/<name>_<VER>_<ARCH>.raw` | sysext discovery — a `sysext-select`-managed symlink into the store/baselines, or an operator-installed regular file. |
 
@@ -975,9 +1048,12 @@ on this layout. Generic summary so you know what to look for:
   limit produced spurious failures. The window stays bounded on purpose:
   the old `StartLimitIntervalSec=0` hid a 27k-restart `Upholds=` loop.
   See [Enabling units without presets](#enabling-units-without-presets-wants-not-upholds).
-- `systemd-repart.service` carries `10-myosi.conf` whitelisting
-  exit code 1 — the steady-state data partition has no upper size
-  cap, so repart always exits 1 with "can't fit", which is fine.
+- `systemd-repart.service` carries `10-myosi.conf`, in the initrd and in the
+  root, naming the disk: `/run/myosi/boot-disk`. Left to itself repart works
+  on the device under the root file system, which is the loop device of the
+  root image; it then fails with "can't fit" against a device the size of one
+  image. With the disk named, a settled host reports "No changes" and exits
+  0, so exit code 1 is no longer accepted as success.
 
 ### Postinst package operations go through `sysext_install`
 
@@ -1169,14 +1245,11 @@ The narrower case — nvim-treesitter shelling out to a literal `cc` to build pa
 
 ### Image shape: minimal + first-boot expansion
 
-The shipped `.raw.zst` is the **minimal partition layout** (compressed
-size depends on the baked profile set; the current base also bakes
-containers/virt):
-4 partitions — ESP + root-A + verity-A + verity-sig-A. On first boot,
-`systemd-repart` in the initrd reads `/usr/lib/repart.d/` (the
-8-partition runtime layout baked in via `ExtraTrees=`) and creates
-the missing root-B + verity-B + verity-sig-B + data-luks placeholders,
-growing data-luks to fill the target disk.
+The shipped `.raw.zst` is the **minimal partition layout**: the ESP and an
+`images` partition just large enough for one root image. On first boot,
+`systemd-repart` in the initrd reads `/usr/lib/repart.d/` (three
+definitions: esp, images, data) and grows `images` to its share of the disk
+and creates `data-luks` in the rest.
 
 The exact same `.raw` works as USB live boot AND as installed root —
 Lennart Poettering's "Fitting Everything Together" image-based OS
@@ -1187,17 +1260,15 @@ Layout sources:
 
 | Dir | Consumer | Contains |
 |-----|----------|----------|
-| `myosi/mkosi.repart/` | mkosi auto-discovery at build time | 4 partition defs (ESP + root-A + verity-A + verity-sig-A) |
-| `myosi/mkosi.extra/usr/lib/repart.d/` | shipped in the main image and copied into the initrd sub-image via `ExtraTrees=` | all 8 partition defs (build set + root-B + verity-B + verity-sig-B + data-luks) |
+| `myosi/mkosi.repart/` | mkosi auto-discovery at build time | 4 partition defs (ESP + root + verity + verity-sig). mkosi needs them to build and sign the root; they never reach a host as partitions of its disk |
+| `scripts/assemble-disk-image.sh` | `just build` and CI, after mkosi | moves the three root partitions into the root image file and rewrites the disk as ESP + `images` |
+| `myosi/mkosi.extra/usr/lib/repart.d/` | shipped in the main image and copied into the initrd sub-image via `ExtraTrees=` | 3 partition defs (esp, images, data-luks) |
 
-The runtime set's first 4 confs must preserve the build set's `Type=`
-and `Label=` identity so first-boot `systemd-repart` matches the
-existing partitions and no-ops them; CI fails on identity drift.
-
-Earlier 2026-06-07 iterations of this branch shipped two mkosi profiles
-(`full` / `minimal`) selectable via `--profile=`. Once the minimal
-qemu validation passed end-to-end, the full profile was retired (same
-final state after first boot, just a larger artifact).
+`00-esp.conf` and `10-images.conf` must keep the `Type=` and `Label=` the
+assembly script writes, so first-boot `systemd-repart` matches the existing
+partitions instead of adding new ones. The private type UUID of the images
+partition is written in three places: `10-images.conf`, `root-attach` and
+`assemble-disk-image.sh`.
 
 ### systemd-credentials first-boot configuration
 

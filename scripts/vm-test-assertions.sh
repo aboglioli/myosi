@@ -159,6 +159,30 @@ else
     bad "myosi bridge-status dispatches" "$(printf '%s' "$BRIDGE_OUT" | head -1)"
 fi
 
+echo "== root image =="
+# The root is a file on the images partition, attached in the initrd. On the
+# 20G test disk the partition must have grown to its 5G floor on this first
+# boot, with the file system following it.
+IMAGES=/run/myosi/images
+check "images partition mounted" "ext4" "$(findmnt -no FSTYPE "$IMAGES" 2>/dev/null)"
+check "images partition labelled images" "images" "$(lsblk -no PARTLABEL "$(findmnt -no SOURCE "$IMAGES" 2>/dev/null)" 2>/dev/null)"
+check "images file system grew with its partition" "yes" \
+    "$([ "$(df --output=size -B1G "$IMAGES" 2>/dev/null | tail -1 | tr -d ' ')" -ge 4 ] && echo yes || echo no)"
+check "one root image after install" "1" "$(find "$IMAGES" -maxdepth 1 -name '*.root.raw' 2>/dev/null | wc -l)"
+ROOT_LOOP=$(lsblk -nrspo NAME,TYPE /dev/mapper/root 2>/dev/null | awk '$2=="loop"{n=$1} END{print n}')
+check "root comes from a loop device" "yes" "$([ -n "$ROOT_LOOP" ] && echo yes || echo no)"
+check "root image is on the images partition" \
+    "$(findmnt -no MAJ:MIN "$IMAGES" 2>/dev/null | tr -d ' ')" \
+    "$(losetup --noheadings --output BACK-MAJ:MIN "${ROOT_LOOP:-/dev/null}" 2>/dev/null | tr -d ' ')"
+check "root image attached read-only" "1" "$(losetup --noheadings --output RO "${ROOT_LOOP:-/dev/null}" 2>/dev/null | tr -d ' ')"
+check "root image owned by root" "0:0" "$(stat -c %u:%g "$IMAGES"/*.root.raw 2>/dev/null)"
+check "$IMAGES var_lib_t" "var_lib_t" "$(setype "$IMAGES")"
+check "boot disk recorded" "yes" "$([ -b /run/myosi/boot-disk ] && echo yes || echo no)"
+check "data volume on the boot disk" "$(readlink -f /run/myosi/boot-disk)" \
+    "$(lsblk -ndpo PKNAME "$(/usr/libexec/myosi/data-device 2>/dev/null)" 2>/dev/null)"
+# With the disk named, repart finds nothing left to do and exits 0.
+check "systemd-repart has nothing to change" "0" "$(systemctl show -p ExecMainStatus --value systemd-repart.service 2>/dev/null)"
+
 echo "== boot partition =="
 # /efi comes from a generator that reads the boot loader's report; a missing
 # mount here means the generator wrote nothing and updates have no ESP.
