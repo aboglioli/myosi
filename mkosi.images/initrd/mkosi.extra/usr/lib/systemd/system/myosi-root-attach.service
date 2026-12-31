@@ -1,0 +1,25 @@
+[Unit]
+Description=Attach the root image of the booted UKI
+Documentation=https://github.com/aboglioli/myosi/blob/main/README.md
+DefaultDependencies=no
+# See myosi-data-attach.service for the dependency rules of the boot chain.
+IgnoreOnIsolate=yes
+OnFailure=myosi-boot-failed.service emergency.target
+# The verity setup of the root waits for the partitions this unit makes
+# appear; it is generated from roothash= and needs no change.
+After=systemd-udevd.service systemd-udevd-kernel.socket modprobe@loop.service
+Wants=modprobe@loop.service
+Before=veritysetup-pre.target systemd-veritysetup@root.service systemd-repart.service myosi-data-attach.service
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The script waits for a slow disk itself and gives up with a message.
+TimeoutSec=infinity
+StandardOutput=journal+console
+StandardError=journal+console
+ExecStart=/usr/libexec/myosi/root-attach
+
+[Install]
+WantedBy=initrd.target initrd-switch-root.target

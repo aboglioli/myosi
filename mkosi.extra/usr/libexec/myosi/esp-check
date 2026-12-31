@@ -5,11 +5,12 @@
 #
 # The boot loader reports the PARTUUID of the partition it was loaded from; /efi must be that one. A clone
 # carries the same PARTUUIDs, so the identifier must also be unique among the attached disks, and /efi
-# must be on the disk that holds the running root, whose partition is named after the root hash on the
-# kernel command line. Everything that writes to the ESP runs this first.
+# must be on the disk the running root comes from: the root is a root image attached as a loop device,
+# and the file behind that device must be on the mounted images partition. Everything that writes to the
+# ESP runs this first.
 #
 # Usage: esp-check
-# Environment: LOADER_PARTITION_VARIABLE, COMMAND_LINE_FILE (default /proc/cmdline)
+# Environment: LOADER_PARTITION_VARIABLE, IMAGES_MOUNT (default /run/myosi/images)
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -17,22 +18,28 @@ shopt -s inherit_errexit
 # shellcheck source=mkosi.extra/usr/libexec/myosi/efi-constants.sh
 source "${BASH_SOURCE[0]%/*}/efi-constants.sh"
 readonly LOADER_PARTITION_VARIABLE=${LOADER_PARTITION_VARIABLE:-$EFI_LOADER_PARTITION}
-readonly COMMAND_LINE_FILE=${COMMAND_LINE_FILE:-/proc/cmdline}
+readonly IMAGES_MOUNT=${IMAGES_MOUNT:-/run/myosi/images}
+readonly ROOT_DEVICE=/dev/mapper/root
 
 die() {
     echo "myosi: $*" >&2
     exit 1
 }
 
-booted_root_partuuid() {
-    local word hash=
-    local -a words
-    read -ra words < "$COMMAND_LINE_FILE"
-    for word in "${words[@]}"; do
-        case $word in roothash=*) hash=${word#roothash=} ;; esac
-    done
-    [[ $hash =~ ^[0-9a-f]{64}$ ]] || die "no root hash on the kernel command line"
-    echo "${hash:0:8}-${hash:8:4}-${hash:12:4}-${hash:16:4}-${hash:20:12}"
+# The images partition, once the running root is proven to come from a root image stored on it. The file
+# is matched by the device number the loop device records for it, which no mount path can misreport.
+root_images_partition() {
+    local chain name type loop='' backing record source number
+    chain=$(lsblk --raw --noheadings --paths --inverse --output NAME,TYPE "$ROOT_DEVICE") || die "cannot find the devices under the running root"
+    while read -r name type; do
+        [ "$type" != loop ] || loop=$name
+    done <<< "$chain"
+    [ -n "$loop" ] || die "the running root is not a root image"
+    backing=$(losetup --noheadings --output BACK-MAJ:MIN "$loop") || die "cannot find the file behind $loop"
+    record=$(findmnt --noheadings --output SOURCE,MAJ:MIN --mountpoint "$IMAGES_MOUNT") || die "the images partition is not mounted on $IMAGES_MOUNT"
+    read -r source number <<< "$record"
+    [ "${backing//[[:space:]]/}" = "$number" ] || die "the running root image is not on the images partition ($source)"
+    echo "$source"
 }
 
 # the_partition <partuuid> <description>: the one device with that PARTUUID; refuses none or several.
@@ -57,7 +64,7 @@ disk_of() {
 }
 
 main() {
-    local booted source esp root
+    local booted source esp images
     mountpoint --quiet /efi || die "/efi is not mounted"
     [ -r "$LOADER_PARTITION_VARIABLE" ] || die "the boot loader did not report which partition it was loaded from; not touching /efi"
     booted=$(tail -c +5 "$LOADER_PARTITION_VARIABLE" | tr -d '\0' | tr 'A-F' 'a-f')
@@ -65,8 +72,8 @@ main() {
     esp=$(the_partition "$booted" "the partition this system booted from")
     source=$(findmnt --noheadings --output SOURCE /efi) || die "cannot find what is mounted on /efi"
     [ "$(realpath -- "$source")" = "$(realpath -- "$esp")" ] || die "/efi ($source) is not the partition this system booted from ($esp)"
-    root=$(the_partition "$(booted_root_partuuid)" "the running root")
-    [ "$(disk_of "$esp")" = "$(disk_of "$root")" ] || die "/efi ($esp) is not on the disk of the running root ($root)"
+    images=$(root_images_partition)
+    [ "$(disk_of "$esp")" = "$(disk_of "$images")" ] || die "/efi ($esp) is not on the disk of the running root image ($images)"
 }
 
 main

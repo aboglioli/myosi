@@ -1,6 +1,6 @@
 # myosi
 
-Personal atomic, immutable Linux distribution built from raw mkosi + systemd primitives. Signed dm-verity erofs root, A/B sysupdate slots, signed sysexts for optional userspace features (kernel modules included), and an `/etc` assembled at boot as an overlay — verity-baked factory defaults underneath, a btrfs subvolume on the encrypted data-luks pool holding only what this host changed. Fedora 45 base. No bootc, no ostree, no rpm-ostree.
+Personal atomic, immutable Linux distribution built from raw mkosi + systemd primitives. Signed dm-verity erofs root, every root one signed image file on a shared images partition (the running one and the previous one are kept), signed sysexts for optional userspace features (kernel modules included), and an `/etc` assembled at boot as an overlay — verity-baked factory defaults underneath, a btrfs subvolume on the encrypted data-luks pool holding only what this host changed. Fedora 45 base. No bootc, no ostree, no rpm-ostree.
 
 The base image is the same on every host. Hostname and local tweaks live in the overlay upper at `/.etc/etc` on `data-luks`; every path nobody touched shows through from the verity-baked `/usr/share/factory/etc` factory tree and therefore tracks the image across upgrades. Optional features are added per host by enabling signed sysexts on top of the base: **`desktop`, `devel`, `nvidia` and `nvidia-580xx`** today (`zfs` is paused until OpenZFS supports the image kernel). **`containers` and `virt` are currently baked into the base** via `mkosi.conf` `Profiles=`; their sysext artifacts are kept for the planned sysext-only transition but are redundant on today's fleet. Every kernel module shipped in a sysext is signed with `boot.key` so it passes `module.sig_enforce=1` at load.
 
@@ -37,8 +37,11 @@ Both will coexist for some time. `myos` continues to serve hosts. `myosi` is har
 │             └─ UKI (kernel + initramfs + cmdline + os-release,  │
 │                     signed as one PE binary with boot.key)      │
 │                  └─ initramfs:                                  │
+│                       myosi-root-attach → mount images, attach  │
+│                                            the root image file  │
 │                       systemd-veritysetup → mount root (RO)     │
-│                       systemd-repart → create/grow data-luks    │
+│                       systemd-repart → grow images,             │
+│                                         create data-luks        │
 │                       myosi-data-attach → unlock /dev/mapper/data│
 │                                            + unlock data-N pool │
 │                                            + btrfs device scan  │
@@ -54,30 +57,27 @@ Both will coexist for some time. `myos` continues to serve hosts. `myosi` is har
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-**Why repart runs in the initrd:** `systemd-repart.service` runs after `sysroot.mount` in the initrd, reads `/usr/lib/repart.d/*.conf` from the initrd cpio image, and creates missing partitions (root-B, verity-B, verity-sig-B, data-luks) or grows the existing data partition to fill the disk. The initrd repart definitions are copied from `mkosi.extra/usr/lib/repart.d/` via `ExtraTrees=`. Running repart in the initrd ensures that `/dev/mapper/data` has full capacity, and that the `/var` + `/etc` subvolumes exist on it, before `sysroot-.etc.mount` fires (in the initrd) and `var.mount` is auto-generated (in the main system) — no manual `cryptsetup resize` or `btrfs filesystem resize max` step needed on first boot.
+**Why repart runs in the initrd:** `systemd-repart.service` runs after `sysroot.mount` in the initrd, reads `/usr/lib/repart.d/*.conf` and, on first boot, grows the `images` partition to its share of the disk and creates `data-luks` in the rest. The disk is passed to it by name (`/run/myosi/boot-disk`, left by `myosi-root-attach`), because the device under the root file system is the loop device of the root image, not the disk. The initrd repart definitions are copied from `mkosi.extra/usr/lib/repart.d/` via `ExtraTrees=`. Running repart in the initrd ensures that `/dev/mapper/data` has full capacity, and that the `/var` + `/etc` subvolumes exist on it, before `sysroot-.etc.mount` fires (in the initrd) and `var.mount` starts (in the main system) — no manual `cryptsetup resize` or `btrfs filesystem resize max` step needed on first boot.
 
 **Why there is no `/etc/fstab` or `/etc/crypttab`:** The sealed erofs `/etc` is wiped after its factory contents are snapshotted to `/usr/share/factory/etc`, leaving an empty directory for `sysroot-etc.mount` to mount the overlay onto. Static crypttab/fstab would be wrong for multi-disk hosts (global PARTLABEL selection races with attached myosi disks) and cannot handle the `data-N` pool members. The initrd `myosi-data-attach` service discovers and unlocks the primary data partition + any `data-N` pool members directly; `sysroot-.etc.mount` + `myosi-etc-prepare.service` + `sysroot-etc.mount` assemble `/etc` before pivot; explicit `var.mount`, `home.mount`, and `srv.mount` units mount the sibling subvols in the main system (each with `BindsTo=dev-mapper-data.device`, `Options=defaults,noatime,compress=zstd:3,subvol=/<name>`).
 
 **Partition layout (target disk after install — total ~12 GiB minimum):**
 ```
 ESP                  vfat   2G       bootloader + UKIs (InstancesMax=2 → ~2× 256 MiB UKI today). No /boot partition — kernel lives inside each signed UKI on the ESP, sd-boot reads /EFI/Linux/*.efi directly. FAT required by UEFI.
-root-a               erofs  5G        signed read-only root (slot A; fixed size for A/B parity)
-root-a-verity        verity 64M       Merkle tree for root-a
-root-a-verity-sig    cms    16K       signature of root hash
-root-b / verity / sig             same triple (slot B; empty placeholder until first sysupdate, SplitName=- to skip in --split=yes)
+images               ext4   5G–20G   every root image, one file each: myosi_<version>_<arch>.root.raw. Not encrypted: the content is public and each file carries its own dm-verity tree and signature.
 data                 luks2+btrfs      grows to fill disk; /var, /home, /srv, /backups subvolumes
 ```
 
-Slot sizes are pinned (`SizeMinBytes=SizeMaxBytes`) so systemd-repart's build and `--split=yes` passes agree on verity hash offsets — without that the verity-sig partition ends up empty and the build fails. 5G slots hold ~2.2 GiB of base root content today; `containers`/`virt` are already baked into that tree, and the headroom covers future growth without changing the partition layout.
+There are three partitions and no per-root ones. A **root image** is a small disk image of its own: inside the file sit the erofs root, its dm-verity hash tree and the PKCS#7 signature of the root hash, behind a partition table that gives them the PARTUUIDs derived from that root hash. Today one is about 1.3 GiB. The initrd attaches the file as a read-only loop device, the three pieces appear as `/dev/loopNp1..p3`, and from there the boot is the stock `systemd-veritysetup` path driven by `roothash=` in the signed UKI. Which file is attached is decided by content, never by name: it is the one whose root PARTUUID is the first 128 bits of the root hash of the UKI that booted.
+
+The `images` partition takes a share of the disk between two bounds (`SizeMinBytes=5G`, `SizeMaxBytes=20G`, `Weight=200` against the data volume's 1000): 5 GiB on a small disk, growing with the disk until it reaches 20 GiB at about 110 GiB, and never more. Everything else goes to `data-luks`. Two root images are kept (`InstancesMax=2` in `10-root.transfer`), so free space in the partition is headroom for larger images, or for keeping more of them later, rather than space reserved per slot.
 
 **Image artifacts produced by `just build`** (every name carries the build `ARCH`, e.g. `x86-64` or `arm64`, set by `Output=%i_%v_%a` on every sub-image):
 | Artifact | Purpose |
 |----------|---------|
-| `myosi_VERSION_ARCH.raw.zst` | Full disk image: ESP + signed root A+B + data |
+| `myosi_VERSION_ARCH.raw.zst` | Installable disk image: the ESP and an `images` partition holding this version's root image. `dd` it to a disk or a USB stick; first boot grows `images` and creates `data-luks`. |
 | `myosi_VERSION_ARCH.efi` | Signed UKI for sysupdate to drop into ESP |
-| `myosi_VERSION_ARCH_<ROOT_UUID>.root.raw.zst` | Signed root partition for sysupdate. The PartitionUUID embedded in the filename is the first 16 bytes of the dm-verity root hash (Discoverable Partitions Spec). Captured at apply time via the `@u` wildcard in `10-root.transfer`. Auto-renamed from the bare `myosi_VERSION_ARCH.root.raw.zst` by `scripts/stage-artifacts.sh` (invoked by both `just build` and CI after `mkosi build`). |
-| `myosi_VERSION_ARCH_<VERITY_UUID>.verity.raw.zst` | Verity hash partition for sysupdate. UUID is the LAST 16 bytes of the root hash. Same `@u` mechanism. |
-| `myosi_VERSION_ARCH.verity-sig.raw.zst` | Verity signature partition |
+| `myosi_VERSION_ARCH.root.raw` | The root image `sysupdate` downloads into the `images` partition: erofs root, dm-verity hash tree and root hash signature in one file. Written by `scripts/assemble-disk-image.sh` (run by both `just build` and CI after `mkosi build`) from the partitions mkosi built, byte for byte; the same file is inside the installable disk. Not compressed: the erofs inside already is. |
 | `containers_VERSION_ARCH.raw` | Sysext: Podman, Distrobox, Compose, Skopeo, Incus + container-selinux baked into base policy. **Redundant today**: `mkosi.conf` also bakes the `containers` profile into the base; retained for the future sysext-only transition. |
 | `desktop_VERSION_ARCH.raw` | Sysext: Niri, audio and apps; browsers run as Flatpaks. It carries RPM Fusion's full `ffmpeg` for native codec support (see the codec stack section). Lists no font packages — the user installs fonts into `~/.local/share/fonts` (`myenv install-fonts`); only GTK's dependency fonts come along as a fallback. `pipewire-alsa` installs its ALSA routing into `/etc/alsa/conf.d`, which a sysext cannot deliver, so `/usr/etc/alsa/conf.d` (also on ALSA's search path) links to it instead; without that, ALSA clients such as `arecord` or Voxtype bypass PipeWire and fail to capture on `default`. |
 | `virt_VERSION_ARCH.raw` | Sysext: libvirt, qemu, vfio, virt-manager. **Redundant today**: `mkosi.conf` also bakes the `virt` profile into the base; retained for the future sysext-only transition. |
@@ -100,7 +100,7 @@ Where the load-bearing paths live and who may change them. How they are assemble
 
 | Path | Purpose | Owner / mutability |
 |------|---------|---------------------|
-| `/usr` | Verity-erofs root (signed, dm-verity protected). Sysexts merge on top via overlayfs at boot. | Read-only at runtime. Updated atomically by `sysupdate` swapping the A/B slot. |
+| `/usr` | Verity-erofs root (signed, dm-verity protected). Sysexts merge on top via overlayfs at boot. | Read-only at runtime. Updated by `sysupdate` adding a new root image next to the running one; the UKI chosen at boot decides which is used. |
 | `/usr/share/myosi/` | All myosi-shipped data: signing keys, version metadata, baseline sysext images, baked SSH keys (if provided). Verity-immutable. | Image-coupled. Changes atomically with each image upgrade. |
 | `/usr/share/myosi/extensions/` | Baseline sysext `.raw` files that ship inside the image (none currently; infrastructure kept for future baselines). NOT a path systemd-sysext discovers from — see below. | Image-coupled. |
 | `/usr/lib/extensions/` | Documented by systemd as a sysext location but in practice systemd-sysext does NOT scan it for discovery on F44 / systemd 259. Do not bake new sysexts here. | (avoid) |
@@ -108,6 +108,7 @@ Where the load-bearing paths live and who may change them. How they are assemble
 | `/usr/share/factory/etc/` | **The overlay lower.** The verity-baked factory `/etc` tree; `mkosi.finalize` snapshots the build-settled `/etc` here then wipes the sealed-root `/etc` mountpoint. Rotates atomically with the image, so any path this host has not touched follows the image across upgrades. | Image-coupled. |
 | `/.etc/etc` | **The overlay upper** — inside the `/etc` btrfs subvolume on `data-luks`, mounted at `/.etc`. Contains exactly what this host changed: modified files, host-only files, and 0:0 character devices where a factory file was deleted. `myosi etc-list` reads it. | Operator-mutable. |
 | `/.etc/.work` | overlayfs workdir. Must be a sibling of the upper inside the same subvolume — see [the `/etc` overlay](AGENTS.md#the-etc-overlay) for the kernel rules that force this. | Internal. |
+| `/run/myosi/images/` | The `images` partition (ext4), mounted by the initrd: one `myosi_<version>_<arch>.root.raw` per installed root (`InstancesMax=2`: running + previous or staged). The running root is the one attached as a loop device (`losetup -l`). | sysupdate-managed. Root-owned, files read-only. Do not delete the image the system runs from. |
 | `/var/lib/myosi/extensions/` | Versioned sysext store, filled by sysupdate (`InstancesMax=2`: current + previous generation). NOT a sysext discovery path. | sysupdate-managed. |
 | `/var/lib/extensions/` | The discovery path systemd-sysext actually scans. `sysext-select` links exactly ONE version per sysext here (from the store or the baked baselines) — the one matching the booted `IMAGE_VERSION`. Operator-dropped regular files override selection for their sysext name. | Selector-managed + operator-mutable. |
 | `/etc/extensions/`, `/run/extensions/` | Additional sysext discovery paths (rare). | Operator-mutable. |
@@ -250,7 +251,7 @@ sudo myosi extension-enable desktop        # also: devel, nvidia, nvidia-580xx, 
 sudo myosi update                          # base + enabled extensions, from GitHub Releases
 ```
 
-Reboot after an update to switch to the new A/B slot. Details: [3e](#3e-enable-sysext-features), [3f](#3f-update-base-system-and-sysexts).
+Reboot after an update to switch to the new image. Details: [3e](#3e-enable-sysext-features), [3f](#3f-update-base-system-and-sysexts).
 
 ### Using more than one disk
 
@@ -493,7 +494,7 @@ just running it once.
 Enabling works even though `/usr` is a read-only erofs image: `systemctl enable`
 writes a symlink into `/etc/systemd/system/…​.wants/` pointing *at* the unit
 in `/usr`. `/etc` is a writable btrfs subvolume on data-luks, so the
-enablement also **survives A/B image updates** — the root slot rolls over,
+enablement also **survives image updates** — the root image is replaced,
 `/etc` does not. (Enabling a **sysext-provided** unit this way is not safe:
 the symlink dangles whenever that sysext is disabled. Those ship `Wants=`
 drop-ins under `/usr/lib` instead — see
@@ -503,7 +504,7 @@ drop-ins under `/usr/lib` instead — see
 places, in order:
 
 1. `/etc/myosi/users/<name>.user` — writable, operator-authorable
-   post-install, survives A/B image updates. This is the one you use
+   post-install, survives image updates. This is the one you use
 2. `/usr/share/myosi/users/<name>.user` — baked, read-only erofs, so
    operators cannot add records here. Only `user.user` ships, as an example
 
@@ -1141,9 +1142,9 @@ sudo reboot
 
 `myosi update` prints a warning when the public bootstrap key still unlocks `data-luks`; finalize the host (step 3d) before treating the disk as encrypted.
 
-One `systemd-sysupdate update` run covers the whole generation atomically: base root + verity + verity-sig + every feature-enabled sysext share one version identifier in `/usr/lib/sysupdate.d/`, and sysupdate never offers a version unless ALL of those transfers have assets for it. The UKI transfer is numbered last (`90-uki.transfer`) so the entry point is written only after everything else landed.
+One `systemd-sysupdate update` run covers the whole generation atomically: the root image and every feature-enabled sysext share one version identifier in `/usr/lib/sysupdate.d/`, and sysupdate never offers a version unless ALL of those transfers have assets for it. The UKI transfer is numbered last (`90-uki.transfer`) so the entry point is written only after everything else landed.
 
-Updates stage only: the new root lands in the inactive A/B slot, the new UKI on the ESP with boot-counting armed (`+3` tries — sd-boot rolls back to the previous UKI/slot after repeated boot failures, `systemd-bless-boot` blesses a healthy boot), and new sysext versions land in the store at `/var/lib/myosi/extensions/` WITHOUT touching the running overlay — `sysext-select` keeps the booted image's versions merged until you reboot into the new slot. Rollback works the same way in reverse: booting the old slot re-selects the old sysexts. `systemd-bless-boot.service` is static and stays `inactive` until boot counting is active; `systemd-bless-boot-generator` pulls it into `boot-complete.target` when the booted UKI has a `+N` suffix, so check `/run/boot-counting` rather than `is-enabled`.
+Updates stage only: the new root image lands on the `images` partition (`/run/myosi/images`) next to the running one, the new UKI on the ESP with boot-counting armed (`+3` tries — sd-boot rolls back to the previous UKI, and with it the previous root image, after repeated boot failures, `systemd-bless-boot` blesses a healthy boot), and new sysext versions land in the store at `/var/lib/myosi/extensions/` WITHOUT touching the running overlay — `sysext-select` keeps the booted image's versions merged until you reboot into the new image. Rollback works the same way in reverse: booting the old UKI attaches the old root image and re-selects the old sysexts. `systemd-bless-boot.service` is static and stays `inactive` until boot counting is active; `systemd-bless-boot-generator` pulls it into `boot-complete.target` when the booted UKI has a `+N` suffix, so check `/run/boot-counting` rather than `is-enabled`.
 
 If you intentionally want live extension activation without rebooting:
 
@@ -1163,10 +1164,10 @@ sudo myosi vacuum
 The transfer definitions live in:
 
 ```text
-/usr/lib/sysupdate.d/            # host root, verity, verity-sig, UKI + sysext features (one @v generation)
+/usr/lib/sysupdate.d/            # root image, UKI + sysext features (one @v generation)
 ```
 
-Pinning: the `url-file` source sees only the LATEST release (`releases/latest/download/`), so `myosi update VERSION` works only when VERSION is the latest. To try a pre-release (never Latest, so no other host is offered it), run `sudo myosi update --tag 2026.11.15.01`: it points a temporary copy of the sysupdate definitions, feature drop-ins included, at that tag's `releases/download/<tag>/` and deletes it afterwards, so nothing on the host changes. Create the release with `gh release create <tag> --prerelease` before pushing the tag, so the build keeps it out of Latest. To roll back, boot the previous slot from the sd-boot menu; to install a specific sysext version, use `myosi extension-enable NAME VERSION` (direct per-tag download).
+Pinning: the `url-file` source sees only the LATEST release (`releases/latest/download/`), so `myosi update VERSION` works only when VERSION is the latest. To try a pre-release (never Latest, so no other host is offered it), run `sudo myosi update --tag 2026.11.15.01`: it points a temporary copy of the sysupdate definitions, feature drop-ins included, at that tag's `releases/download/<tag>/` and deletes it afterwards, so nothing on the host changes. Create the release with `gh release create <tag> --prerelease` before pushing the tag, so the build keeps it out of Latest. To roll back, boot the previous image from the sd-boot menu; to install a specific sysext version, use `myosi extension-enable NAME VERSION` (direct per-tag download).
 
 #### 3h. Manual sysext install without `extension-enable`
 
@@ -1222,7 +1223,7 @@ lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINT,LABEL,UUID
 
 The primary `data-luks` partition is not selected globally by label. In the initrd, `myosi-data-attach.service` runs `/usr/libexec/myosi/data-attach`, which:
 
-1. Finds `/sysroot`'s mount source, walks dm-verity slaves to the real root GPT partition, resolves the parent disk, and selects exactly one DPS `Type=var` partition on that same disk (**guard rail: primary `/var` must come from the boot disk**).
+1. Reads the disk this system booted from out of `/run/myosi/boot-disk`, the link `myosi-root-attach` leaves once it has attached the root image from that disk, and selects exactly one DPS `Type=var` partition on that same disk (**guard rail: primary `/var` must come from the boot disk**).
 2. Unlocks it as `/dev/mapper/data` — tries the embedded key-file first (`/usr/share/myosi/keys/data.key`), falls through to `systemd-cryptsetup attach ... tpm2-device=auto,discard` for TPM2/passphrase.
 3. Scans **every** disk for LUKS containers with `data-[0-9]+` labels and unlocks them as pool members (multi-disk hosts: secondary disks contribute their `data-N` containers regardless of which disk they sit on).
 4. Runs `btrfs device scan` so the kernel knows about every multi-device pool member.
@@ -1738,8 +1739,8 @@ every `.cred` was encrypted.
 The release `.raw` is a whole disk image, so a VM install is the same
 operation as the hardware install above with `qemu-img` standing in for
 `dd`: convert, grow, hand the firmware our two certificates, boot.
-First-boot `systemd-repart` does the rest — it creates the B slots and
-grows `data-luks` into whatever disk it finds (step 3b,
+First-boot `systemd-repart` does the rest — it grows the `images` partition
+and creates `data-luks` in whatever disk it finds (step 3b,
 *Disk fills itself automatically on first boot*).
 
 `just vm` already boots the build tree under Secure Boot for a quick
@@ -1774,9 +1775,9 @@ qemu-img resize myosi.qcow2 64G
 rm myosi.raw
 ```
 
-The shipped raw carries only ESP + root-A + verity-A + verity-sig-A. The
-resize is what gives repart room for the B slots and `data-luks`; below
-~12 GiB there is nowhere to put them.
+The shipped raw carries only the ESP and an `images` partition just large
+enough for one root image. The resize is what gives repart room to grow it
+and to create `data-luks`; below ~12 GiB there is nowhere to put them.
 
 ### The firmware varstore, carrying both certificates
 
@@ -1920,9 +1921,10 @@ Then `ssh -p 2222 root@127.0.0.1` for the qemu form, or the address
 ### What the first boot is doing
 
 There is no `quiet` on the cmdline, so this is all visible. In order:
-sd-boot validates the UKI against db → the initrd's `systemd-veritysetup`
-maps the signed erofs root → `systemd-repart` creates root-B, verity-B and
-verity-sig-B and grows `data-luks` to fill the disk → `myosi-data-attach`
+sd-boot validates the UKI against db → `myosi-root-attach` mounts the
+`images` partition and attaches the root image this UKI names →
+`systemd-veritysetup` maps the signed erofs root → `systemd-repart` grows
+`images` and creates `data-luks` in the rest of the disk → `myosi-data-attach`
 unlocks it with the baked key-file → the three initrd units assemble the
 `/etc` overlay → `switch_root` → `var.mount`, `home.mount`, `srv.mount`.
 
@@ -1992,15 +1994,15 @@ experiment than as part of getting the VM up.
 sudo myosi update && sudo reboot
 ```
 
-The same A/B model as hardware (step 3f): the new root lands in the
-inactive slot, the UKI is written last with boot-counting armed, and sysext
+The same model as hardware (step 3f): the new root image lands next to the
+running one, the UKI is written last with boot-counting armed, and sysext
 versions stage into the store without touching the running overlay.
-Rollback is the sd-boot menu, and the old slot re-selects the old sysexts.
+Rollback is the sd-boot menu, and the old image re-selects the old sysexts.
 
 qcow2 snapshots sit **underneath** all of that. `qemu-img snapshot -c` or
-`virsh snapshot-create-as` rolls back both slots, the ESP and `data-luks`
+`virsh snapshot-create-as` rolls back every root image, the ESP and `data-luks`
 together, so it is a fine "back to before I broke it" button but is not the
-A/B rollback and should not be reasoned about as one. Take them with the VM
+image rollback and should not be reasoned about as one. Take them with the VM
 powered off.
 
 ---
@@ -2054,7 +2056,7 @@ shipped); policy changes ship as images.
 The `/etc` subvolume keeps its name; only its *contents* change meaning. It
 used to hold `/etc` directly, and now it holds `etc/` (the upper) and
 `.work/`. The migration is **additive**: build those two directories while
-the old flat tree is still in place, so the previous A/B slot keeps booting
+the old flat tree is still in place, so the previous image keeps booting
 until you choose to delete it.
 
 Because a pre-overlay host has that subvolume mounted at `/etc`, creating
@@ -2084,7 +2086,8 @@ not the one you are running:
 
 ```bash
 sudo myosi update                                    # stage, do not reboot
-sudo mount -o ro /dev/disk/by-partlabel/root-<NEW> /mnt/newroot
+LOOP=$(sudo losetup --find --show --read-only --partscan /run/myosi/images/myosi_<NEW>_*.root.raw)
+sudo mount -o ro "${LOOP}p1" /mnt/newroot       # afterwards: umount, then losetup -d "$LOOP"
 NEW=/mnt/newroot/usr/share/factory/etc
 
 cd /etc
@@ -2134,7 +2137,7 @@ host keys are present, both feature `enable.conf` files are there, and
 `/etc/etc` plus `/etc/.work` are `etc_t`.
 
 Afterwards, `/.etc` still holds the old flat tree. Booting the previous
-slot works exactly as before while it is there. Deleting it is the point of
+image works exactly as before while it is there. Deleting it is the point of
 no return:
 
 ```bash
@@ -2220,7 +2223,7 @@ Under the hood, `myosi update` is a thin wrapper over the native mechanism:
 1. `systemd-sysupdate update` reads `/usr/lib/sysupdate.d/` — `url-file` sources pointing at `https://github.com/aboglioli/myosi/releases/latest/download/`.
 2. sysupdate downloads the release's `SHA256SUMS` manifest, enumerates versions from the asset filenames (`@v`), and only offers a version complete across the base transfers AND every enabled sysext feature — one atomic generation.
 3. Payloads are downloaded (GitHub's redirects followed) and verified against the manifest hashes unconditionally; the artifacts additionally self-authenticate at boot (dm-verity signatures against the kernel `.platform` keyring, SecureBoot-signed UKI). `Verify=false` skips only the optional GPG signature on the manifest itself — flip it on later by shipping `SHA256SUMS.gpg` + `/etc/systemd/import-pubring.pgp`.
-4. Root/verity/verity-sig land in the inactive A/B slot, sysext raws in the versioned store, and the UKI last (`90-uki.transfer`) with boot-counting armed (`+3` tries; `systemd-bless-boot` blesses a good boot, sd-boot falls back to the previous entry otherwise).
+4. The root image lands on the `images` partition, sysext raws in the versioned store, and the UKI last (`90-uki.transfer`) with boot-counting armed (`+3` tries; `systemd-bless-boot` blesses a good boot, sd-boot falls back to the previous entry otherwise).
 
 The boot loader follows the image one boot later. sysupdate never touches sd-boot, so `systemd-boot-update.service` (preset-enabled) runs `bootctl --graceful update` early on every boot: when the booted image's signed `/usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed` is newer than what the ESP holds, it replaces `EFI/systemd/systemd-bootx64.efi` and shim's second stage `EFI/BOOT/grubx64.EFI`, and leaves shim (`BOOTX64.EFI`) and MokManager alone. It never downgrades, so booting the previous slot keeps the newer loader. The loader has no A/B copy: a broken sd-boot needs the USB installer. To update without waiting for a reboot, run `sudo bootctl update`. To check, compare `bootctl status`'s "Current Boot Loader" with the image's `systemd-boot` package version.
 
@@ -2502,11 +2505,11 @@ Only `/var`, `/home`, and persistent `/etc` are unique host state. The signed ro
 
 | Failure | Recovery |
 |---------|----------|
-| Bad base update | sd-boot boot counting should roll back after failed boots. Manual path: press Space at sd-boot menu and select the previous UKI/root slot. |
+| Bad base update | sd-boot boot counting should roll back after failed boots. Manual path: press Space at sd-boot menu and select the previous UKI; it attaches the previous root image. |
 | Bad sysext | Run `sudo myosi extension-disable NAME`, or boot previous base / emergency shell and remove the bad image from `/var/lib/extensions/`, then reboot. |
 | Broken local `/etc` file | `myosi etc-reset <path>` then reboot — the overlay drops this host's copy and the image's version shows through again. A whole subtree works the same way. |
 | Reset entire `/etc` to verity baseline | `mount /dev/mapper/data -o subvol=/etc,noatime /mnt && mv /mnt/etc /mnt/etc.broken && mkdir /mnt/etc && umount /mnt && reboot`. The old upper is kept next to the new one until you delete it. |
-| Root corruption | dm-verity detects it. Boot the other slot or reinstall from the latest signed `myosi_*.raw.zst`; restore `/var` and `/home` from backup. |
+| Root corruption | dm-verity detects it. Boot the other image from the sd-boot menu or reinstall from the latest signed `myosi_*.raw.zst`; restore `/var` and `/home` from backup. |
 | Lost LUKS passphrase, no TPM2 slot | Data is unrecoverable. Reinstall and restore from backup. |
 | Lost LUKS passphrase, TPM2 still unlocks | Boot normally, then add a new passphrase with `systemd-cryptenroll --password <partition>`. |
 | TPM2 unlock fails after firmware/SecureBoot change | Boot with the passphrase fallback, then `sudo systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7+14 "$(sudo /usr/libexec/myosi/data-device)"` (re-enrolls TPM2 with current PCR values). |
@@ -3100,7 +3103,7 @@ sudo systemd-sysext list
 
 ## Status
 
-The base image, sysexts, A/B sysupdate over GitHub Releases and the signed boot chain work end to end. Still open: validation on real hardware beyond the development machines, TPM2 enrollment with dual Secure Boot validation, and rolling the image out to the remaining hosts. The full milestone history is in [AGENTS.md](AGENTS.md#status--milestones).
+The base image, sysexts, sysupdate over GitHub Releases and the signed boot chain work end to end. Still open: validation on real hardware beyond the development machines, TPM2 enrollment with dual Secure Boot validation, and rolling the image out to the remaining hosts. The full milestone history is in [AGENTS.md](AGENTS.md#status--milestones).
 
 ## See also
 

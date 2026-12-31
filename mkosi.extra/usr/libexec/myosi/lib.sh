@@ -166,10 +166,12 @@ download_release_asset() {
         "$asset_url"
 }
 
-# Walk dm slaves + partition→disk sysfs links from the / mount source down to
-# the physical disk (/dev/mapper/root → /dev/sda). Empty on overlay/unresolvable.
+# Walk from the / mount source down to the physical disk: dm slaves, the
+# file behind a loop device, partition→disk sysfs links
+# (/dev/mapper/root → /dev/loop0p1 → /dev/loop0 → /dev/sda2 → /dev/sda).
+# Empty on overlay/unresolvable.
 resolve_boot_disk() {
-    local source cur
+    local source cur backing
     source=$(findmnt -no SOURCE / 2>/dev/null || true)
     if [ -z "$source" ] || [ "$source" = overlay ]; then
         return 0
@@ -188,6 +190,15 @@ resolve_boot_disk() {
         if [ -e "/sys/class/block/$cur/partition" ]; then
             cur=$(basename "$(readlink -f "/sys/class/block/$cur/..")")
             continue
+        fi
+        # A root image: the loop device records the device its file is on.
+        if [ -e "/sys/class/block/$cur/loop/backing_file" ]; then
+            backing=$(losetup --noheadings --output BACK-MAJ:MIN "/dev/$cur" 2>/dev/null || true)
+            backing=${backing//[[:space:]]/}
+            if [ -e "/sys/dev/block/$backing" ]; then
+                cur=$(basename "$(readlink -f "/sys/dev/block/$backing")")
+                continue
+            fi
         fi
         break
     done

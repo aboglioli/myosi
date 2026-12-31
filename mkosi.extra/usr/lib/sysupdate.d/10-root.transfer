@@ -2,9 +2,9 @@
 ProtectVersion=%A
 # Verify=false: sysupdate's GPG verification covers only the SHA256SUMS
 # manifest (payload hashes are ALWAYS checked against it). The artifacts
-# authenticate themselves — root/verity carry a PKCS#7 verity signature
-# validated by the kernel .platform keyring at boot, the UKI is
-# SecureBoot-signed — and the manifest travels over HTTPS. Flip to GPG
+# authenticate themselves — the root image carries its dm-verity hash tree
+# and a PKCS#7 signature of the root hash, and the Secure Boot-signed UKI
+# names that root hash — and the manifest travels over HTTPS. Flip to GPG
 # later by signing SHA256SUMS.gpg in CI and shipping the public key at
 # /etc/systemd/import-pubring.pgp.
 Verify=false
@@ -18,18 +18,19 @@ Verify=false
 # newest complete version.
 Type=url-file
 Path=https://github.com/aboglioli/myosi/releases/latest/download/
-# @u captures the PartitionUUID embedded in the filename (first 16 bytes
-# of the verity root hash) and writes it into the target GPT entry. This
-# is mandatory: veritysetup-generator derives the expected PARTUUID from
-# roothash= on the cmdline; without @u the placeholder PARTUUID remains
-# and boot times out at dev-mapper-root.device. %a matches the release
-# pipeline's Output=%i_%v_%a arch stamp.
-MatchPattern=myosi_@v_%a_@u.root.raw.zst
+# One file holds the root, its hash tree and the signature. %a matches the
+# release pipeline's Output=%i_%v_%a arch stamp.
+MatchPattern=myosi_@v_%a.root.raw
 
 [Target]
-Type=partition
-Path=auto
-MatchPattern=root-@v
-MatchPartitionType=root
-PartitionFlags=0
-ReadOnly=1
+Type=regular-file
+# The images partition, mounted by root-attach in the initrd. The initrd
+# picks the image by the root hash of the booted UKI, not by this name, so
+# the name only has to carry the version for sysupdate.
+Path=/run/myosi/images
+MatchPattern=myosi_@v_%a.root.raw
+Mode=0444
+# The running image and the one before or after it. Raise it together with
+# InstancesMax= in 90-uki.transfer and in the sysext transfers to keep more;
+# the images partition and the ESP must hold them.
+InstancesMax=2

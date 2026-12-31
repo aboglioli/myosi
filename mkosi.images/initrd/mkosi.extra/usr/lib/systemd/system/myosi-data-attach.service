@@ -16,8 +16,8 @@ OnFailure=myosi-boot-failed.service emergency.target
 # here — data-attach runs `udevadm settle` itself, at the three points it
 # actually needs a drained queue, which is the same guarantee scoped to
 # this unit instead of the whole initrd transaction.
-After=sysroot.mount systemd-repart.service systemd-udevd.service cryptsetup-pre.target
-Wants=sysroot.mount systemd-repart.service
+After=myosi-root-attach.service sysroot.mount systemd-repart.service systemd-udevd.service cryptsetup-pre.target
+Wants=myosi-root-attach.service sysroot.mount systemd-repart.service
 Before=sysroot-.etc.mount initrd.target initrd-switch-root.target
 Conflicts=shutdown.target
 

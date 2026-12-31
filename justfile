@@ -33,20 +33,19 @@ build mode="dev":
     export GIT_COMMIT="$(git rev-parse --short HEAD)"
     # Pin the version ONCE, before mkosi: mkosi.version's counter cache
     # has a 300s TTL, so resolving it again after a long build would
-    # mint the NEXT counter — stage-artifacts then misses the UKI and
-    # silently skips the PartitionUUID rename. Exporting MYOSI_VERSION
-    # makes mkosi.version return this exact value everywhere.
+    # mint the NEXT counter and assemble-disk-image would look for a
+    # disk image that was never built. Exporting MYOSI_VERSION makes
+    # mkosi.version return this exact value everywhere.
     export MYOSI_VERSION="$(bash mkosi.version)"
     case "$1" in
         dev)  sudo --preserve-env mkosi -fi build ;;
         full) sudo --preserve-env mkosi -ff build ;;
         *)    echo "ERROR: unknown build mode '$1' (expected: dev|full)" >&2; exit 1 ;;
     esac
-    # Rename root/verity artifacts to embed roothash-derived GPT
-    # PartitionUUIDs (sysupdate @u capture). Must run after mkosi build
-    # — mkosi v26 runs finalize hooks before the UKI is staged.
+    # Write the root image and turn mkosi's disk into the installable
+    # one: ESP plus an images partition holding that root image.
     ARCH=$(uname -m | sed -e 's/^x86_64$/x86-64/' -e 's/^aarch64$/arm64/')
-    sudo IMAGE_VERSION="$MYOSI_VERSION" ARCHITECTURE="$ARCH" OUTPUTDIR=build scripts/stage-artifacts.sh
+    sudo IMAGE_VERSION="$MYOSI_VERSION" ARCHITECTURE="$ARCH" OUTPUTDIR=build scripts/assemble-disk-image.sh
 
 # Boot in qemu/OVMF — full UEFI + UKI + dm-verity + LUKS chain. SSH in
 # via `mkosi ssh` from another terminal (one-time setup: `mkosi genkey`).

@@ -252,24 +252,22 @@ jobs:
           export GIT_COMMIT
           sudo --preserve-env=MYOSI_VERSION,TMPDIR,GIT_COMMIT mkosi -ff build
 
-      - name: Stage split artifacts (embed PartitionUUIDs in filenames)
+      - name: Assemble the root image and the installable disk
         working-directory: src
         env:
           IMAGE_VERSION: ${{ steps.version.outputs.value }}
           OUTPUTDIR: build
-        # Renames myosi_<VER>_<ARCH>.root.raw.zst and .verity.raw.zst
-        # to myosi_<VER>_<ARCH>_<UUID>.{root,verity}.raw.zst. The
-        # roothash-derived GPT PartitionUUID is captured by sysupdate's
-        # @u wildcard at apply time. See script header for the why and
-        # the 2026.06.06.04 failure mode.
+        # Writes myosi_<VER>_<ARCH>.root.raw, the file sysupdate
+        # downloads, and rewrites the disk image as ESP plus an images
+        # partition holding it.
         #
-        # Runs EXPLICITLY after `mkosi build` rather than as a
-        # mkosi.finalize hook because mkosi v26 runs finalize before
-        # the UKI is staged at OUTPUTDIR — the .efi isn't there yet.
-        # 2026.06.07.02 release went out unstamped for that reason.
+        # Runs after `mkosi build` rather than as a mkosi.finalize hook:
+        # mkosi runs finalize before the disk image and the UKI are in
+        # OUTPUTDIR, and the script refuses a root image the UKI does not
+        # boot.
         run: |
           sudo --preserve-env=IMAGE_VERSION,OUTPUTDIR \
-              scripts/stage-artifacts.sh
+              scripts/assemble-disk-image.sh
 
       - name: Extract kernel version
         id: kernel
@@ -345,29 +343,15 @@ jobs:
             done
           done
 
-          # Per-partition split artifacts for sysupdate transfers.
-          #
-          # scripts/stage-artifacts.sh (run by `just build` and the
-          # CI step above) renames root + verity .raw.zst to embed the
-          # GPT PartitionUUID derived from the dm-verity root hash AFTER
-          # the arch token. Final names in build/:
-          #     myosi_<VER>_<ARCH>_<root-uuid>.root.raw.zst
-          #     myosi_<VER>_<ARCH>_<verity-uuid>.verity.raw.zst
-          # 10-root.transfer / 11-verity.transfer capture the UUID via
-          # the @u wildcard at sysupdate apply time and write it into
-          # the destination partition's GPT entry.
-          for f in "build/myosi_${VER}_${ARCH}"_*.root.raw* \
-                   "build/myosi_${VER}_${ARCH}"_*.verity.raw* \
-                   "build/myosi_${VER}_${ARCH}".verity-sig.raw*; do
-            # ESP split intentionally not staged: mkosi.repart/00-esp.conf
-            # sets SplitName= empty so build/ never contains
-            # myosi_<VER>_<ARCH>.esp.raw.zst. Nothing in sysupdate.d/
-            # references it and the full disk image already carries the
-            # ESP — shipping a standalone copy would be dead weight.
-            if [ -f "$f" ] && [ ! -L "$f" ]; then
-              cp "$f" "$GITHUB_WORKSPACE/release/"
-            fi
-          done
+          # The root image, written by scripts/assemble-disk-image.sh:
+          # root, hash tree and signature in one file, downloaded by
+          # 10-root.transfer. Not compressed: the erofs inside already is.
+          ROOT_IMAGE="build/myosi_${VER}_${ARCH}.root.raw"
+          if [ ! -f "$ROOT_IMAGE" ]; then
+            echo "ERROR: no root image at $ROOT_IMAGE" >&2
+            exit 1
+          fi
+          cp "$ROOT_IMAGE" "$GITHUB_WORKSPACE/release/"
 
           # Signed UKI.
           for f in "build/myosi_${VER}_${ARCH}".efi*; do

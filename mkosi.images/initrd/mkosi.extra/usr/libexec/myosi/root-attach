@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Makes the root image of the booted UKI appear as block devices.
+#
+# A root image is a file on the images partition: a disk image whose own
+# partition table holds the erofs root, its dm-verity hash tree and the
+# signature of the root hash. Attached as a loop device, its partitions get
+# the same PARTUUIDs a root on real partitions would have, both derived from
+# the root hash, so the stock verity setup finds them from roothash= alone.
+#
+# The image is chosen by content, never by name: it is the file whose root
+# partition carries the PARTUUID the root hash on the command line stands
+# for. The images partition is the one on the disk the boot loader was
+# loaded from. Without that report it must be the only one attached.
+#
+# The disk is left as a link for the steps that follow: systemd-repart and
+# data-attach work on the same disk, and the root device no longer leads
+# to it.
+#
+# Usage: root-attach
+# Environment: COMMAND_LINE_FILE, LOADER_PARTITION_VARIABLE, IMAGES_MOUNT,
+#              BOOT_DISK_LINK, DEVICE_TIMEOUT (seconds)
+
+set -euo pipefail
+
+readonly IMAGES_PARTITION_TYPE=f02bb8ed-29f2-4949-8056-590c1a7dd765
+readonly COMMAND_LINE_FILE=${COMMAND_LINE_FILE:-/proc/cmdline}
+readonly LOADER_PARTITION_VARIABLE=${LOADER_PARTITION_VARIABLE:-/sys/firmware/efi/efivars/LoaderDevicePartUUID-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f}
+readonly IMAGES_MOUNT=${IMAGES_MOUNT:-/run/myosi/images}
+readonly BOOT_DISK_LINK=${BOOT_DISK_LINK:-/run/myosi/boot-disk}
+readonly DEVICE_TIMEOUT=${DEVICE_TIMEOUT:-90}
+readonly PARTUUID_PATTERN='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+
+die() {
+    echo "root-attach: ERROR: $*" >&2
+    exit 1
+}
+
+# The PARTUUID of the root partition: the first 128 bits of the root hash.
+root_partuuid() {
+    local word hash=
+    local -a words
+    read -ra words < "$COMMAND_LINE_FILE"
+    for word in "${words[@]}"; do
+        case $word in roothash=*) hash=${word#roothash=} ;; esac
+    done
+    [[ $hash =~ ^[0-9a-f]{64}$ ]] || die "no root hash on the kernel command line"
+    echo "${hash:0:8}-${hash:8:4}-${hash:12:4}-${hash:16:4}-${hash:20:12}"
+}
+
+# The PARTUUID of the partition the boot loader was loaded from; empty when
+# the loader did not report one. Four attribute bytes, then UTF-16.
+loader_partuuid() {
+    local uuid
+    [ -r "$LOADER_PARTITION_VARIABLE" ] || return 0
+    uuid=$(tail -c +5 "$LOADER_PARTITION_VARIABLE" | tr -d '\0' | tr 'A-F' 'a-f')
+    [[ $uuid =~ $PARTUUID_PATTERN ]] || return 0
+    echo "$uuid"
+}
+
+# images_partitions [disk]: the images partitions of one disk, or of all.
+images_partitions() {
+    local table path type
+    table=$(lsblk --raw --noheadings --paths --output PATH,PARTTYPE "$@") || die "cannot list the partitions"
+    while read -r path type; do
+        [ "${type,,}" != "$IMAGES_PARTITION_TYPE" ] || echo "$path"
+    done <<< "$table"
+}
+
+# A disk that is slow to appear is waited for; a second images partition is
+# never guessed between.
+the_images_partition() {
+    local loader=$1 esp disk='' second
+    local -a found=()
+    if [ -n "$loader" ]; then
+        udevadm wait --timeout="$DEVICE_TIMEOUT" "/dev/disk/by-partuuid/$loader" \
+            || die "the partition the boot loader was loaded from ($loader) did not appear"
+        esp=$(readlink -f "/dev/disk/by-partuuid/$loader")
+        disk=$(lsblk --nodeps --noheadings --paths --output PKNAME "$esp") || die "cannot find the disk of $esp"
+        disk=${disk//[[:space:]]/}
+        [ -n "$disk" ] || die "cannot find the disk of $esp"
+    fi
+    for ((second = 0; second < DEVICE_TIMEOUT; second++)); do
+        udevadm settle
+        mapfile -t found < <(images_partitions ${disk:+"$disk"})
+        [ "${#found[@]}" -eq 0 ] || break
+        sleep 1
+    done
+    [ "${#found[@]}" -ne 0 ] || die "no images partition on ${disk:-any disk}"
+    [ "${#found[@]}" -eq 1 ] || die "several images partitions (${found[*]}) and no way to tell which one booted"
+    echo "${found[0]}"
+}
+
+mount_images() {
+    local partition=$1 status=0
+    mountpoint --quiet "$IMAGES_MOUNT" && return 0
+    # 0 is clean and 1 is repaired; anything else leaves damage behind.
+    e2fsck -p "$partition" || status=$?
+    [ "$status" -le 1 ] || die "the file system on $partition is damaged (e2fsck status $status)"
+    mkdir -p "$IMAGES_MOUNT"
+    mount -t ext4 -o rw,noatime,nodev,nosuid,noexec "$partition" "$IMAGES_MOUNT"
+}
+
+# The label new files inherit. It is set here because nothing is labelled
+# when the partition is made, and the policy is not loaded yet.
+label_images() {
+    setfattr -n security.selinux -v system_u:object_r:var_lib_t:s0 "$IMAGES_MOUNT" "$IMAGES_MOUNT"/*.root.raw \
+        || echo "root-attach: WARNING: could not label $IMAGES_MOUNT" >&2
+}
+
+image_with_partition() {
+    local wanted=$1 image uuids uuid
+    for image in "$IMAGES_MOUNT"/*.root.raw; do
+        [ -f "$image" ] || continue
+        uuids=$(partx --show --noheadings --output UUID "$image" 2> /dev/null) || continue
+        while read -r uuid; do
+            if [ "${uuid,,}" = "$wanted" ]; then
+                echo "$image"
+                return 0
+            fi
+        done <<< "$uuids"
+    done
+    die "no image in $IMAGES_MOUNT holds the root this UKI was built for ($wanted): choose another entry in the boot menu"
+}
+
+main() {
+    local wanted partition disk image device
+    wanted=$(root_partuuid)
+    partition=$(the_images_partition "$(loader_partuuid)")
+    disk=$(lsblk --nodeps --noheadings --paths --output PKNAME "$partition") || die "cannot find the disk of $partition"
+    disk=${disk//[[:space:]]/}
+    [ -n "$disk" ] || die "cannot find the disk of $partition"
+
+    mount_images "$partition"
+    image=$(image_with_partition "$wanted")
+    label_images
+    device=$(losetup --associated "$image" --noheadings --output NAME)
+    [ -n "$device" ] || device=$(losetup --find --show --read-only --partscan "$image")
+    mkdir -p "$(dirname "$BOOT_DISK_LINK")"
+    ln -sfn "$disk" "$BOOT_DISK_LINK"
+    echo "root-attach: disk=$disk images=$partition image=${image##*/} device=$device"
+}
+
+main

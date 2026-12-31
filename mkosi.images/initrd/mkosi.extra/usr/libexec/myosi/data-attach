@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # Attach the myosi data-luks pool in the initrd so later mount units have a
 # live /dev/mapper/data: unlock the Type=var partition on the SAME disk as
-# the booted root (guard: an external myosi USB's data-luks must not be
-# adopted), unlock data-N pool members on ANY disk (multi-disk btrfs is
-# intentional), then `btrfs device scan`. Mounting the /etc subvolume and
-# assembling the /etc overlay on top of it live in separate units.
+# the booted root image (guard: an external myosi USB's data-luks must not
+# be adopted), unlock data-N pool members on ANY disk (multi-disk btrfs is
+# intentional), then `btrfs device scan`. The disk is the one root-attach
+# took the root image from. Mounting the /etc subvolume and assembling the
+# /etc overlay on top of it live in separate units.
 
 set -euo pipefail
 
 VAR_TYPE_UUID=4d21b016-b534-45c2-a9fb-5c16e091fd2d
-ROOT_TYPE_UUID=4f68bce3-e8cd-4db1-96e7-fbcaf984b709
 KEY_FILE=/usr/share/myosi/keys/data.key
-SYSROOT=/sysroot
+BOOT_DISK_LINK=/run/myosi/boot-disk
 
 die() {
     echo "data-attach: ERROR: $*" >&2
@@ -35,65 +35,6 @@ udev_partition_property() {
 
 partition_type() {
     udev_partition_property "$1" ID_PART_ENTRY_TYPE | tr '[:upper:]' '[:lower:]'
-}
-
-partition_label() {
-    udev_partition_property "$1" ID_PART_ENTRY_NAME
-}
-
-collect_partition_slaves() {
-    local node="$1"
-    local sys="/sys/class/block/${node}"
-
-    [ -e "$sys" ] || return 0
-
-    if [ -f "$sys/partition" ]; then
-        printf '/dev/%s\n' "$node"
-        return 0
-    fi
-
-    local slave
-    for slave in "$sys"/slaves/*; do
-        [ -e "$slave" ] || continue
-        collect_partition_slaves "$(basename "$slave")"
-    done
-}
-
-sysroot_source() {
-    findmnt -n -o SOURCE --target "$SYSROOT" 2>/dev/null || true
-}
-
-root_partition() {
-    local source node candidate type label
-    source=$(sysroot_source)
-    [ -n "$source" ] || die "could not resolve $SYSROOT mount source"
-
-    node=$(basename "$(readlink -f "$source")")
-    [ -n "$node" ] || die "could not resolve block node for $source"
-
-    while IFS= read -r candidate; do
-        [ -n "$candidate" ] || continue
-        type=$(partition_type "$candidate")
-        label=$(partition_label "$candidate")
-        if [ "$type" = "$ROOT_TYPE_UUID" ] && [[ "$label" == root-* ]]; then
-            printf '%s\n' "$candidate"
-            return 0
-        fi
-    done < <(collect_partition_slaves "$node")
-
-    die "could not find root GPT partition behind $source"
-}
-
-parent_disk() {
-    local node sys real parent
-    node=$(basename "$1")
-    sys="/sys/class/block/${node}"
-    [ -f "$sys/partition" ] || die "$1 is not a partition"
-
-    real=$(readlink -f "$sys")
-    parent=$(basename "$(dirname "$real")")
-    [ -n "$parent" ] || die "could not resolve parent disk for $1"
-    printf '/dev/%s\n' "$parent"
 }
 
 var_partition_on_disk() {
@@ -168,11 +109,11 @@ unlock_pool_members() {
 
 udevadm settle
 
-root_part=$(root_partition)
-root_disk=$(parent_disk "$root_part")
-var_part=$(var_partition_on_disk "$root_disk")
+[ -b "$BOOT_DISK_LINK" ] || die "root-attach did not record the disk this system booted from"
+boot_disk=$(readlink -f "$BOOT_DISK_LINK")
+var_part=$(var_partition_on_disk "$boot_disk")
 
-echo "data-attach: root=$root_part disk=$root_disk var=$var_part"
+echo "data-attach: disk=$boot_disk var=$var_part"
 
 unlock_primary_data "$var_part"
 udevadm settle

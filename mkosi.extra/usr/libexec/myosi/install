@@ -68,8 +68,8 @@ if grep -q "^${TARGET}" /proc/mounts; then
     exit 5
 fi
 
-# mkosi also emits per-partition raws (.esp, .root*, .verity*, ...); only the
-# file with NO suffix between arch (mkosi %a token) and .raw is the full GPT disk.
+# The build also writes the root image (.root.raw); only the file with NO
+# suffix between arch (mkosi %a token) and .raw is the installable disk.
 FULL_IMAGE_RE='.*/myosi_[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+_[A-Za-z0-9-]+\.raw(\.xz|\.zst)?$'
 
 pick_image_from() {
